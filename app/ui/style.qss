@@ -1,0 +1,66 @@
+QMainWindow {
+    background-color: #E8DDC8;
+}
+
+QWidget {
+    color: #302B25;
+    font-family: "Segoe UI";
+    font-size: 14px;
+}
+
+QLabel {
+    color: #302B25;
+}
+
+QPushButton {
+    background-color: transparent;
+    border: none;
+    border-radius: 6px;
+    padding: 10px 14px;
+    text-align: left;
+    color: #4A4035;
+}
+
+QPushButton:hover {
+    background-color: #D9CCB5;
+}
+
+QPushButton:pressed {
+    background-color: #CDBDA4;
+}
+#sidebarTitle {
+    font-size: 26px;
+    font-weight: 600;
+}
+
+#sidebarSubtitle {
+    font-size: 11px;
+    color: #766A5C;
+}
+
+#paperPage {
+    background-color: #F7F2E8;
+    border-radius: 3px;
+}
+
+#pageGreeting {
+    font-size: 30px;
+    font-weight: 500;
+}
+
+#pageDate {
+    color: #766A5C;
+    font-size: 13px;
+}
+
+#sectionTitle {
+    font-size: 18px;
+    font-weight: 600;
+    padding-bottom: 6px;
+}
+
+QPushButton[active="true"] {
+    background-color: #D9CCB5;
+    color: #302B25;
+    font-weight: 600;
+}
