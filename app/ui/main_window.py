@@ -9,12 +9,14 @@ from ui.sidebar import Sidebar
 
 from modules.dashboard.view import DashboardPage
 from modules.finance.view import FinancePage
+from modules.imports.view import ImportsPage
 from modules.career.view import CareerPage
 from modules.tasks.view import TasksPage
 from modules.settings.view import SettingsPage
 
 
 class LifeOSWindow(QMainWindow):
+
     def __init__(self):
         super().__init__()
 
@@ -34,15 +36,34 @@ class LifeOSWindow(QMainWindow):
 
         self.dashboard_page = DashboardPage()
         self.finance_page = FinancePage()
+        self.imports_page = ImportsPage()
         self.career_page = CareerPage()
         self.tasks_page = TasksPage()
         self.settings_page = SettingsPage()
 
-        self.pages.addWidget(self.dashboard_page)
-        self.pages.addWidget(self.finance_page)
-        self.pages.addWidget(self.career_page)
-        self.pages.addWidget(self.tasks_page)
-        self.pages.addWidget(self.settings_page)
+        self.pages.addWidget(
+            self.dashboard_page
+        )
+
+        self.pages.addWidget(
+            self.finance_page
+        )
+
+        self.pages.addWidget(
+            self.imports_page
+        )
+
+        self.pages.addWidget(
+            self.career_page
+        )
+
+        self.pages.addWidget(
+            self.tasks_page
+        )
+
+        self.pages.addWidget(
+            self.settings_page
+        )
 
         layout.addWidget(self.sidebar)
         layout.addWidget(self.pages)
@@ -53,6 +74,10 @@ class LifeOSWindow(QMainWindow):
 
         self.sidebar.finance_button.clicked.connect(
             self.show_finance
+        )
+
+        self.sidebar.imports_button.clicked.connect(
+            self.show_imports
         )
 
         self.sidebar.career_button.clicked.connect(
@@ -68,21 +93,55 @@ class LifeOSWindow(QMainWindow):
         )
 
     def show_dashboard(self):
-        self.pages.setCurrentWidget(self.dashboard_page)
-        self.sidebar.set_active(self.sidebar.dashboard_button)
+        self.pages.setCurrentWidget(
+            self.dashboard_page
+        )
+
+        self.sidebar.set_active(
+            self.sidebar.dashboard_button
+        )
 
     def show_finance(self):
-        self.pages.setCurrentWidget(self.finance_page)
-        self.sidebar.set_active(self.sidebar.finance_button)
+        self.pages.setCurrentWidget(
+            self.finance_page
+        )
+
+        self.sidebar.set_active(
+            self.sidebar.finance_button
+        )
+
+    def show_imports(self):
+        self.pages.setCurrentWidget(
+            self.imports_page
+        )
+
+        self.sidebar.set_active(
+            self.sidebar.imports_button
+        )
 
     def show_career(self):
-        self.pages.setCurrentWidget(self.career_page)
-        self.sidebar.set_active(self.sidebar.career_button)
+        self.pages.setCurrentWidget(
+            self.career_page
+        )
+
+        self.sidebar.set_active(
+            self.sidebar.career_button
+        )
 
     def show_tasks(self):
-        self.pages.setCurrentWidget(self.tasks_page)
-        self.sidebar.set_active(self.sidebar.tasks_button)
+        self.pages.setCurrentWidget(
+            self.tasks_page
+        )
+
+        self.sidebar.set_active(
+            self.sidebar.tasks_button
+        )
 
     def show_settings(self):
-        self.pages.setCurrentWidget(self.settings_page)
-        self.sidebar.set_active(self.sidebar.settings_button)
+        self.pages.setCurrentWidget(
+            self.settings_page
+        )
+
+        self.sidebar.set_active(
+            self.sidebar.settings_button
+        )

@@ -64,3 +64,55 @@ QPushButton[active="true"] {
     color: #302B25;
     font-weight: 600;
 }
+
+/* =========================================================
+   FINANCE DASHBOARD
+   ========================================================= */
+
+QFrame#financeMetricCard {
+    background-color: #ffffff;
+    border: 1px solid #dedede;
+    border-radius: 10px;
+}
+
+QLabel#financeMetricTitle {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 1px;
+    color: #777777;
+}
+
+QLabel#financeMetricValue {
+    font-size: 24px;
+    font-weight: 600;
+    color: #222222;
+}
+
+QLabel#financeMetricSubtitle {
+    font-size: 11px;
+    color: #888888;
+}
+
+QFrame#financeSectionCard {
+    background-color: #ffffff;
+    border: 1px solid #dedede;
+    border-radius: 10px;
+}
+
+QLabel#financeSectionTitle {
+    font-size: 17px;
+    font-weight: 600;
+    color: #222222;
+}
+
+QLabel#financeSectionSubtitle {
+    font-size: 11px;
+    color: #888888;
+    margin-bottom: 8px;
+}
+
+QLabel#financePlaceholder {
+    font-size: 13px;
+    color: #777777;
+    padding: 20px;
+}
