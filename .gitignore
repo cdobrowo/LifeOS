@@ -9,9 +9,7 @@ __pycache__/
 *.py[cod]
 
 # LifeOS local database
-database/*.db
-database/*.sqlite
-database/*.sqlite3
+/database/
 
 # Local backups
 backups/
@@ -23,3 +21,12 @@ backups/
 # IDE files
 .vscode/
 .idea/
+# Personal financial data: never commit statements or exports
+/imports/
+*.csv
+*.xlsx
+*.ofx
+*.qfx
+
+# Test / tool caches
+.pytest_cache/

@@ -1,369 +1,176 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QFrame,
+    QComboBox,
+    QDoubleSpinBox,
     QGridLayout,
-    QHBoxLayout,
-    QLabel,
-    QVBoxLayout,
-    QWidget,
+    QLineEdit,
+    QMessageBox,
 )
 
+from database import finance
+from ui import theme
+from ui.charts import ColumnChart, LineChart
 from ui.paper_page import PaperPage
-from database.finance import get_financial_overview
+from ui.widgets import SketchButton, SketchCard, Stat, empty_state, label, note, row
 
 
-class MetricCard(QFrame):
-    """
-    Reusable financial metric card.
-    """
-
-    def __init__(
-        self,
-        title: str,
-        value: str,
-        subtitle: str = "",
-    ):
-        super().__init__()
-
-        self.setObjectName("financeMetricCard")
-
-        layout = QVBoxLayout()
-        layout.setContentsMargins(22, 18, 22, 18)
-        layout.setSpacing(6)
-
-        self.setLayout(layout)
-
-        title_label = QLabel(title.upper())
-        title_label.setObjectName("financeMetricTitle")
-
-        value_label = QLabel(value)
-        value_label.setObjectName("financeMetricValue")
-
-        value_label.setAlignment(
-            Qt.AlignLeft | Qt.AlignVCenter
-        )
-
-        layout.addWidget(title_label)
-        layout.addWidget(value_label)
-
-        if subtitle:
-            subtitle_label = QLabel(subtitle)
-            subtitle_label.setObjectName(
-                "financeMetricSubtitle"
-            )
-
-            layout.addWidget(subtitle_label)
-
-
-class SectionCard(QFrame):
-    """
-    Reusable container for dashboard sections.
-    """
-
-    def __init__(
-        self,
-        title: str,
-        subtitle: str = "",
-    ):
-        super().__init__()
-
-        self.setObjectName("financeSectionCard")
-
-        layout = QVBoxLayout()
-        layout.setContentsMargins(22, 18, 22, 22)
-        layout.setSpacing(8)
-
-        self.setLayout(layout)
-
-        title_label = QLabel(title)
-        title_label.setObjectName(
-            "financeSectionTitle"
-        )
-
-        layout.addWidget(title_label)
-
-        if subtitle:
-            subtitle_label = QLabel(subtitle)
-            subtitle_label.setObjectName(
-                "financeSectionSubtitle"
-            )
-
-            layout.addWidget(subtitle_label)
-
-        self.content_layout = layout
-
-    def add_content(self, widget: QWidget):
-        self.content_layout.addWidget(widget)
+def money_box(value: float = 0.0) -> QDoubleSpinBox:
+    box = QDoubleSpinBox()
+    box.setRange(-10_000_000, 10_000_000)
+    box.setDecimals(2)
+    box.setPrefix("$ ")
+    box.setGroupSeparatorShown(True)
+    box.setValue(value or 0)
+    box.setMinimumWidth(120)
+    return box
 
 
 class FinancePage(PaperPage):
+    """Net worth, monthly cash flow and every account in one place."""
 
     def __init__(self):
-        super().__init__()
+        super().__init__("Overview", "the whole financial picture on one page")
 
-        layout = self.layout()
+    def build(self):
+        overview = finance.get_financial_overview()
+        flow = finance.get_monthly_cash_flow(12)
 
-        # --------------------------------------------------
-        # HEADER
-        # --------------------------------------------------
+        # ---- headline numbers -------------------------------------------
+        head = SketchCard(seed="overview-head", style="outline")
+        head.add_layout(row(
+            Stat("Net worth", theme.money(overview["net_worth"]), "cash + investments - debt", tone="blue"),
+            Stat("Cash", theme.money(overview["cash"])),
+            Stat("Investments", theme.money(overview["investments"])),
+            Stat("Debt", theme.money(overview["liabilities"]), tone="warn" if overview["liabilities"] else "ink"),
+            None,
+            spacing=44,
+        ))
+        self.content.addWidget(head)
 
-        title = QLabel("Finance")
-        title.setObjectName("pageGreeting")
+        # ---- cash flow ------------------------------------------------------
+        cash = SketchCard("Money in vs. money out", "the last 12 months; transfers between your accounts are left out", seed="overview-flow")
 
-        subtitle = QLabel(
-            "Your financial picture"
-        )
-        subtitle.setObjectName("pageDate")
+        if flow:
+            cash.add(ColumnChart(
+                [theme.month_label(r["month"], short=True) for r in flow],
+                [
+                    ("came in", [r["income"] for r in flow], theme.GREEN_INK),
+                    ("spent", [r["expenses"] for r in flow], theme.RED_INK),
+                    ("invested", [r["invested"] for r in flow], theme.BLUE_INK),
+                ],
+                seed="overview-flow",
+            ))
 
-        layout.addWidget(title)
-        layout.addWidget(subtitle)
+            months = [r for r in flow if r["income"] > 0]
 
-        layout.addSpacing(25)
+            if months:
+                income = sum(r["income"] for r in months)
+                kept = sum(r["net_cash_flow"] for r in months)
+                cash.add(note(
+                    f"Across these months you kept {kept / income:.0%} of what came in "
+                    f"({theme.money(kept)} of {theme.money(income)})."
+                ))
+        else:
+            cash.add(empty_state("Import a bank or card statement to see this chart."))
 
-        # --------------------------------------------------
-        # LOAD FINANCIAL DATA
-        # --------------------------------------------------
+        self.content.addWidget(cash)
 
-        try:
-            data = get_financial_overview()
+        # ---- net worth trend --------------------------------------------------
+        history = finance.get_net_worth_history(24)
 
-        except Exception:
-            data = {
-                "net_worth": 0,
-                "cash": 0,
-                "investments": 0,
-                "liabilities": 0,
-            }
+        if len(history) >= 2:
+            worth = SketchCard("Net worth over time", "month-end balances", seed="overview-worth")
+            worth.add(LineChart(
+                [theme.month_label(h["date"], short=True) for h in history],
+                [
+                    ("net worth", [h["net_worth"] for h in history], theme.BLUE_INK, False),
+                    ("debt", [h["liabilities"] for h in history], theme.RED_INK, True),
+                ],
+                seed="overview-worth",
+            ))
+            self.content.addWidget(worth)
 
-        # --------------------------------------------------
-        # SUMMARY CARDS
-        # --------------------------------------------------
+        # ---- accounts ------------------------------------------------------------
+        self.content.addWidget(self._accounts_card())
 
-        cards = QGridLayout()
-        cards.setHorizontalSpacing(16)
-        cards.setVerticalSpacing(16)
+    # ------------------------------------------------------------------
+    # Accounts
+    # ------------------------------------------------------------------
 
-        net_worth = MetricCard(
-            "Net Worth",
-            self.money(data.get("net_worth")),
-        )
-
-        cash = MetricCard(
-            "Cash",
-            self.money(data.get("cash")),
-        )
-
-        investments = MetricCard(
-            "Investments",
-            self.money(data.get("investments")),
-        )
-
-        debt = MetricCard(
-            "Debt",
-            self.money(data.get("liabilities")),
-        )
-
-        cards.addWidget(
-            net_worth,
-            0,
-            0,
-        )
-
-        cards.addWidget(
-            cash,
-            0,
-            1,
-        )
-
-        cards.addWidget(
-            investments,
-            0,
-            2,
+    def _accounts_card(self):
+        card = SketchCard(
+            "Accounts",
+            "Bank balances update on import. For cards, loans, 401(k)s and brokerages, "
+            "write today's balance here (for debts, the amount you owe).",
+            seed="overview-accounts",
         )
 
-        cards.addWidget(
-            debt,
-            0,
-            3,
-        )
+        accounts = finance.get_accounts()
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(8)
 
-        layout.addLayout(cards)
+        for column, heading in enumerate(("Account", "Type", "Balance", "As of", "New balance", "")):
+            grid.addWidget(label(heading, "sectionTitle"), 0, column)
 
-        layout.addSpacing(20)
+        for index, account in enumerate(accounts, start=1):
+            name = QLineEdit(account["name"])
+            kind = QComboBox()
+            kind.addItems(finance.ACCOUNT_TYPES)
+            kind.setCurrentText(account["account_type"])
 
-        # --------------------------------------------------
-        # MAIN CONTENT
-        # --------------------------------------------------
+            balance = account["balance"]
+            shown = label(theme.money(balance, cents=True) if balance is not None else "-", "handText")
+            as_of = label(account["balance_date"] or "never", "pencilNote")
+            new_balance = money_box(balance or 0)
+            save = SketchButton("Save")
 
-        content = QGridLayout()
-        content.setHorizontalSpacing(16)
-        content.setVerticalSpacing(16)
+            save.clicked.connect(
+                lambda _=False, a=account, n=name, k=kind, b=new_balance: self._save_account(a, n, k, b)
+            )
 
-        # Net Worth section
+            grid.addWidget(name, index, 0)
+            grid.addWidget(kind, index, 1)
+            grid.addWidget(shown, index, 2)
+            grid.addWidget(as_of, index, 3)
+            grid.addWidget(new_balance, index, 4)
+            grid.addWidget(save, index, 5)
 
-        net_worth_section = SectionCard(
-            "Net Worth",
-            "Historical financial position",
-        )
+        grid.setColumnStretch(0, 3)
+        card.add_layout(grid)
 
-        net_worth_placeholder = QLabel(
-            "Net worth history will appear here "
-            "after historical account balances "
-            "are imported."
-        )
+        if not accounts:
+            card.add(empty_state("No accounts yet. They appear when you import a statement, or add one below."))
 
-        net_worth_placeholder.setObjectName(
-            "financePlaceholder"
-        )
+        # Add an account that has no CSV import (401k, brokerage, loan...).
+        new_name = QLineEdit()
+        new_name.setPlaceholderText("e.g. Vanguard 401(k)")
+        new_type = QComboBox()
+        new_type.addItems(finance.ACCOUNT_TYPES)
+        new_type.setCurrentText("401(k)")
+        new_balance = money_box()
+        add = SketchButton("Add account", primary=True)
+        add.clicked.connect(lambda: self._add_account(new_name, new_type, new_balance))
 
-        net_worth_placeholder.setWordWrap(True)
+        card.add(label("Add an account by hand", "cardTitle"))
+        card.add_layout(row(new_name, new_type, new_balance, add, None))
+        return card
 
-        net_worth_section.add_content(
-            net_worth_placeholder
-        )
+    def _save_account(self, account, name_box, type_box, balance_box):
+        finance.update_account(account["id"], name_box.text().strip() or None, type_box.currentText())
 
-        # Cash Flow section
+        if account["balance"] is None or abs(balance_box.value() - account["balance"]) > 0.004:
+            finance.record_balance(account["id"], balance_box.value())
 
-        cash_flow_section = SectionCard(
-            "Cash Flow",
-            "Income, spending, and savings",
-        )
+        self.refresh()
 
-        cash_flow_placeholder = QLabel(
-            "Cash flow analysis will appear here "
-            "after transaction history is imported."
-        )
+    def _add_account(self, name_box, type_box, balance_box):
+        name = name_box.text().strip()
 
-        cash_flow_placeholder.setObjectName(
-            "financePlaceholder"
-        )
+        if not name:
+            QMessageBox.information(self, "LifeOS", "Give the account a name first.")
+            return
 
-        cash_flow_placeholder.setWordWrap(True)
-
-        cash_flow_section.add_content(
-            cash_flow_placeholder
-        )
-
-        content.addWidget(
-            net_worth_section,
-            0,
-            0,
-        )
-
-        content.addWidget(
-            cash_flow_section,
-            0,
-            1,
-        )
-
-        # --------------------------------------------------
-        # INVESTMENTS
-        # --------------------------------------------------
-
-        investments_section = SectionCard(
-            "Investments",
-            "Portfolio value and allocation",
-        )
-
-        investments_placeholder = QLabel(
-            "Investment holdings will appear here "
-            "after Webull, Vanguard, Transamerica, "
-            "and Coinbase data is imported."
-        )
-
-        investments_placeholder.setObjectName(
-            "financePlaceholder"
-        )
-
-        investments_placeholder.setWordWrap(True)
-
-        investments_section.add_content(
-            investments_placeholder
-        )
-
-        # --------------------------------------------------
-        # SPENDING
-        # --------------------------------------------------
-
-        spending_section = SectionCard(
-            "Spending",
-            "Where your money is going",
-        )
-
-        spending_placeholder = QLabel(
-            "Spending categories will appear here "
-            "after bank and credit-card transactions "
-            "are imported."
-        )
-
-        spending_placeholder.setObjectName(
-            "financePlaceholder"
-        )
-
-        spending_placeholder.setWordWrap(True)
-
-        spending_section.add_content(
-            spending_placeholder
-        )
-
-        content.addWidget(
-            investments_section,
-            1,
-            0,
-        )
-
-        content.addWidget(
-            spending_section,
-            1,
-            1,
-        )
-
-        layout.addLayout(content)
-
-        layout.addSpacing(20)
-
-        # --------------------------------------------------
-        # FORECASTING
-        # --------------------------------------------------
-
-        forecast_section = SectionCard(
-            "Financial Forecast",
-            "What happens if?",
-        )
-
-        forecast_placeholder = QLabel(
-            "Forecasting will use your historical "
-            "financial data, contribution assumptions, "
-            "investment returns, inflation, and goals."
-        )
-
-        forecast_placeholder.setObjectName(
-            "financePlaceholder"
-        )
-
-        forecast_placeholder.setWordWrap(True)
-
-        forecast_section.add_content(
-            forecast_placeholder
-        )
-
-        layout.addWidget(
-            forecast_section
-        )
-
-        layout.addStretch()
-
-    # ======================================================
-    # HELPERS
-    # ======================================================
-
-    @staticmethod
-    def money(value) -> str:
-        """
-        Format a financial value as currency.
-        """
-
-        if value is None:
-            value = 0
-
-        return f"${float(value):,.2f}"
+        account_id = finance.add_account(name, type_box.currentText())
+        finance.record_balance(account_id, balance_box.value())
+        self.refresh()

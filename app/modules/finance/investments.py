@@ -1,20 +1,16 @@
-from PySide6.QtWidgets import QLabel
-
 from ui.paper_page import PaperPage
+from ui.widgets import empty_state
 
 
 class InvestmentsPage(PaperPage):
+    """
+    Holdings and performance. Not in the sidebar yet: it needs the
+    Webull / Vanguard / Transamerica / Coinbase importers first.
+    Until then, investment balances are entered on the Overview page.
+    """
+
     def __init__(self):
-        super().__init__()
+        super().__init__("Investments", "portfolio and holdings")
 
-        layout = self.layout()
-
-        title = QLabel("Investments")
-        title.setObjectName("pageGreeting")
-
-        subtitle = QLabel("Portfolio and holdings")
-        subtitle.setObjectName("pageDate")
-
-        layout.addWidget(title)
-        layout.addWidget(subtitle)
-        layout.addStretch()
+    def build(self):
+        self.content.addWidget(empty_state("Coming once the brokerage importers are built."))

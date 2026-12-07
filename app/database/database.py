@@ -1,4 +1,5 @@
 from pathlib import Path
+import os
 import sqlite3
 
 
@@ -10,12 +11,16 @@ import sqlite3
 #     └── lifeos.db
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DATABASE_DIR = PROJECT_ROOT / "database"
-DATABASE_PATH = DATABASE_DIR / "lifeos.db"
+
+# LIFEOS_DATABASE overrides the location (used by the tests).
+DATABASE_PATH = Path(
+    os.environ.get("LIFEOS_DATABASE")
+    or PROJECT_ROOT / "database" / "lifeos.db"
+)
 
 
 def get_connection():
-    DATABASE_DIR.mkdir(parents=True, exist_ok=True)
+    DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
 
     connection = sqlite3.connect(DATABASE_PATH)
 
@@ -384,6 +389,284 @@ def initialize_database():
             """
         )
 
+        _migrate(connection)
+        _seed(connection)
+
+        connection.commit()
+
+    finally:
+        connection.close()
+
+
+# ============================================================
+# MIGRATIONS
+#
+# CREATE TABLE IF NOT EXISTS does not change tables that already
+# exist, so columns added after the first release are added here.
+# ============================================================
+
+_ADDED_COLUMNS = {
+    "account": {
+        "account_mask": "TEXT",
+    },
+    "financial_transaction": {
+        "merchant": "TEXT",
+        "original_category": "TEXT",
+        "source_id": "TEXT",
+        "import_id": "INTEGER",
+        "category_locked": "INTEGER NOT NULL DEFAULT 0",
+        # source_id of the bank-sync transaction this (CSV) row stands in for
+        "matched_source_id": "TEXT",
+    },
+}
+
+
+def _migrate(connection):
+    for table, columns in _ADDED_COLUMNS.items():
+        existing = {
+            row["name"]
+            for row in connection.execute(f"PRAGMA table_info({table})")
+        }
+
+        for column, definition in columns.items():
+            if column not in existing:
+                connection.execute(
+                    f"ALTER TABLE {table} ADD COLUMN {column} {definition}"
+                )
+
+    connection.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS app_setting (
+            key TEXT PRIMARY KEY,
+            value TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS category_rule (
+            id INTEGER PRIMARY KEY,
+
+            pattern TEXT NOT NULL UNIQUE,
+            category_id INTEGER NOT NULL,
+
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+            FOREIGN KEY (category_id)
+                REFERENCES transaction_category(id)
+                ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS simplefin_account (
+            sf_id TEXT PRIMARY KEY,
+
+            org TEXT,
+            name TEXT NOT NULL,
+
+            -- pending: not imported until the user chooses
+            -- linked:  imported into account_id
+            -- ignored: never imported
+            status TEXT NOT NULL DEFAULT 'pending',
+            account_id INTEGER,
+
+            balance REAL,
+            last_seen TEXT,
+
+            FOREIGN KEY (account_id)
+                REFERENCES account(id)
+                ON DELETE SET NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS budget (
+            category_id INTEGER PRIMARY KEY,
+            monthly_amount REAL NOT NULL,
+
+            FOREIGN KEY (category_id)
+                REFERENCES transaction_category(id)
+                ON DELETE CASCADE
+        );
+
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_transaction_source
+            ON financial_transaction(account_id, source_id);
+
+        CREATE INDEX IF NOT EXISTS idx_transaction_date
+            ON financial_transaction(transaction_date);
+
+        CREATE INDEX IF NOT EXISTS idx_account_mask
+            ON account(institution, account_mask);
+        """
+    )
+
+
+# ============================================================
+# DEFAULT DATA
+# ============================================================
+
+# Spending categories. Two are special and never count as spending:
+#   "Income"              money coming in
+#   "Savings & Investing" money moved to brokerage / retirement / savings
+DEFAULT_CATEGORIES = [
+    "Income",
+    "Housing",
+    "Utilities",
+    "Groceries",
+    "Restaurants",
+    "Transportation",
+    "Shopping",
+    "Entertainment",
+    "Subscriptions",
+    "Health",
+    "Travel",
+    "Personal",
+    "Fees & Interest",
+    "Cash & ATM",
+    "Savings & Investing",
+    "Other",
+]
+
+# Starting monthly budgets; edit them on the Budget page.
+DEFAULT_BUDGETS = {
+    "Groceries": 400,
+    "Restaurants": 150,
+    "Transportation": 150,
+    "Shopping": 100,
+    "Entertainment": 100,
+    "Subscriptions": 50,
+    "Health": 100,
+    "Travel": 100,
+    "Personal": 100,
+    "Other": 100,
+}
+
+# Merchant text -> category. Matched case-insensitively against
+# the transaction description. Add your own from the Spending page.
+DEFAULT_RULES = {
+    "KROGER": "Groceries",
+    "MEIJER": "Groceries",
+    "ALDI": "Groceries",
+    "WALMART": "Groceries",
+    "TARGET": "Groceries",
+    "MCDONALD": "Restaurants",
+    "CHICK-FIL-A": "Restaurants",
+    "TACO BELL": "Restaurants",
+    "WENDY": "Restaurants",
+    "SUBWAY": "Restaurants",
+    "STARBUCKS": "Restaurants",
+    "DOORDASH": "Restaurants",
+    "UBER EATS": "Restaurants",
+    "GRUBHUB": "Restaurants",
+    "SHELL": "Transportation",
+    "MARATHON": "Transportation",
+    "SPEEDWAY": "Transportation",
+    "EXXON": "Transportation",
+    "CHEVRON": "Transportation",
+    "UBER": "Transportation",
+    "LYFT": "Transportation",
+    "STEAM": "Entertainment",
+    "PLAYSTATION": "Entertainment",
+    "XBOX": "Entertainment",
+    "NINTENDO": "Entertainment",
+    "NETFLIX": "Subscriptions",
+    "SPOTIFY": "Subscriptions",
+    "HULU": "Subscriptions",
+    "DISNEY": "Subscriptions",
+    "YOUTUBE PREMIUM": "Subscriptions",
+    "APPLE.COM/BILL": "Subscriptions",
+    "AMAZON PRIME": "Subscriptions",
+    "AMAZON": "Shopping",
+    "AIRBNB": "Travel",
+    "HOTEL": "Travel",
+    "DELTA": "Travel",
+    "UNITED AIRLINES": "Travel",
+    "INTEREST CHARGE": "Fees & Interest",
+    "LATE FEE": "Fees & Interest",
+    "WEBULL": "Savings & Investing",
+    "VANGUARD": "Savings & Investing",
+    "COINBASE": "Savings & Investing",
+    "TRANSAMERICA": "Savings & Investing",
+    "FIDELITY": "Savings & Investing",
+    "SCHWAB": "Savings & Investing",
+    "ROBINHOOD": "Savings & Investing",
+    "ATM WITHDRAWAL": "Cash & ATM",
+    "PAYROLL": "Income",
+    "DIRECT DEP": "Income",
+}
+
+
+def _seed(connection):
+    for name in DEFAULT_CATEGORIES:
+        connection.execute(
+            """
+            INSERT OR IGNORE INTO transaction_category (name, parent_id)
+            SELECT ?, NULL
+            WHERE NOT EXISTS (
+                SELECT 1 FROM transaction_category
+                WHERE name = ? AND parent_id IS NULL
+            )
+            """,
+            (name, name),
+        )
+
+    ids = {
+        row["name"]: row["id"]
+        for row in connection.execute(
+            "SELECT id, name FROM transaction_category"
+        )
+    }
+
+    # Only seed rules and budgets the very first time, so that
+    # rules or budgets the user deleted do not come back.
+    seeded = connection.execute(
+        "SELECT value FROM app_setting WHERE key = 'seeded_defaults'"
+    ).fetchone()
+
+    if not seeded:
+        for pattern, category in DEFAULT_RULES.items():
+            connection.execute(
+                "INSERT OR IGNORE INTO category_rule (pattern, category_id) VALUES (?, ?)",
+                (pattern, ids[category]),
+            )
+
+        for category, amount in DEFAULT_BUDGETS.items():
+            connection.execute(
+                "INSERT OR IGNORE INTO budget (category_id, monthly_amount) VALUES (?, ?)",
+                (ids[category], amount),
+            )
+
+        connection.execute(
+            "INSERT INTO app_setting (key, value) VALUES ('seeded_defaults', '1')"
+        )
+
+    if not connection.execute("SELECT 1 FROM household LIMIT 1").fetchone():
+        connection.execute("INSERT INTO household (name) VALUES ('My Household')")
+
+
+# ============================================================
+# SETTINGS
+# ============================================================
+
+def get_setting(key, default=None):
+    connection = get_connection()
+
+    try:
+        row = connection.execute(
+            "SELECT value FROM app_setting WHERE key = ?", (key,)
+        ).fetchone()
+
+        return row["value"] if row else default
+
+    finally:
+        connection.close()
+
+
+def set_setting(key, value):
+    connection = get_connection()
+
+    try:
+        connection.execute(
+            """
+            INSERT INTO app_setting (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (key, value),
+        )
         connection.commit()
 
     finally:

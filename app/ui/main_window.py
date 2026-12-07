@@ -1,18 +1,54 @@
+from PySide6.QtCore import QTimer
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
-    QMainWindow,
-    QWidget,
     QHBoxLayout,
+    QLabel,
+    QMainWindow,
     QStackedWidget,
+    QWidget,
 )
 
+from ui.auto_import import AutoImporter
+from ui.paper import desk_pixmap
 from ui.sidebar import Sidebar
 
 from modules.dashboard.view import DashboardPage
 from modules.finance.view import FinancePage
+from modules.finance.spending import SpendingPage
+from modules.finance.budget import BudgetPage
+from modules.finance.goals import PlannerPage
 from modules.imports.view import ImportsPage
 from modules.career.view import CareerPage
 from modules.tasks.view import TasksPage
 from modules.settings.view import SettingsPage
+
+
+# (sidebar heading, [(key, label, page class)])
+# A heading of "-" pushes the rest of the entries to the bottom.
+NAVIGATION = [
+    (None, [("dashboard", "Today", DashboardPage)]),
+    ("money", [
+        ("finance", "Overview", FinancePage),
+        ("spending", "Spending", SpendingPage),
+        ("budget", "Budget", BudgetPage),
+        ("planner", "Plan & Goals", PlannerPage),
+        ("imports", "Imports", ImportsPage),
+    ]),
+    ("later", [
+        ("career", "Career", CareerPage),
+        ("tasks", "Tasks", TasksPage),
+    ]),
+    ("-", [("settings", "Settings", SettingsPage)]),
+]
+
+
+class Desk(QWidget):
+    """The wooden-ish desk the notebook lies on."""
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.drawPixmap(0, 0, desk_pixmap(self.width(), self.height()))
+        painter.end()
 
 
 class LifeOSWindow(QMainWindow):
@@ -21,127 +57,87 @@ class LifeOSWindow(QMainWindow):
         super().__init__()
 
         self.setWindowTitle("LifeOS")
-        self.resize(1200, 800)
+        self.resize(1320, 880)
+        self.setMinimumSize(980, 640)
 
-        central_widget = QWidget()
-        self.setCentralWidget(central_widget)
+        desk = Desk()
+        self.setCentralWidget(desk)
 
-        layout = QHBoxLayout()
+        layout = QHBoxLayout(desk)
         layout.setContentsMargins(0, 0, 0, 0)
-        central_widget.setLayout(layout)
+        layout.setSpacing(0)
 
-        self.sidebar = Sidebar()
+        self.sidebar = Sidebar(
+            [(heading, [(key, text) for key, text, _ in entries]) for heading, entries in NAVIGATION]
+        )
 
         self.pages = QStackedWidget()
+        self.page_by_key = {}
 
-        self.dashboard_page = DashboardPage()
-        self.finance_page = FinancePage()
-        self.imports_page = ImportsPage()
-        self.career_page = CareerPage()
-        self.tasks_page = TasksPage()
-        self.settings_page = SettingsPage()
-
-        self.pages.addWidget(
-            self.dashboard_page
-        )
-
-        self.pages.addWidget(
-            self.finance_page
-        )
-
-        self.pages.addWidget(
-            self.imports_page
-        )
-
-        self.pages.addWidget(
-            self.career_page
-        )
-
-        self.pages.addWidget(
-            self.tasks_page
-        )
-
-        self.pages.addWidget(
-            self.settings_page
-        )
+        for _, entries in NAVIGATION:
+            for key, _, page_class in entries:
+                page = page_class()
+                page.navigate = self.navigate
+                page.data_changed = self.on_data_changed
+                self.page_by_key[key] = page
+                self.pages.addWidget(page)
+                self.sidebar.buttons[key].clicked.connect(lambda _=False, k=key: self.navigate(k))
 
         layout.addWidget(self.sidebar)
-        layout.addWidget(self.pages)
+        layout.addWidget(self.pages, 1)
 
-        self.sidebar.dashboard_button.clicked.connect(
-            self.show_dashboard
-        )
+        # Sticky-note notification in the bottom-right corner.
+        self.toast = QLabel(desk)
+        self.toast.setObjectName("toast")
+        self.toast.setWordWrap(True)
+        self.toast.setFixedWidth(340)
+        self.toast.hide()
+        self.toast_timer = QTimer(self)
+        self.toast_timer.setSingleShot(True)
+        self.toast_timer.timeout.connect(self.toast.hide)
 
-        self.sidebar.finance_button.clicked.connect(
-            self.show_finance
-        )
+        self.auto_importer = AutoImporter(self)
+        self.auto_importer.announce.connect(self.on_auto_import)
 
-        self.sidebar.imports_button.clicked.connect(
-            self.show_imports
-        )
+        self.navigate("dashboard")
 
-        self.sidebar.career_button.clicked.connect(
-            self.show_career
-        )
+        # Let the window appear first, then look for new statements.
+        QTimer.singleShot(800, self.auto_importer.run_startup)
 
-        self.sidebar.tasks_button.clicked.connect(
-            self.show_tasks
-        )
+    def on_auto_import(self, message):
+        self.show_toast(message)
+        self.on_data_changed()
 
-        self.sidebar.settings_button.clicked.connect(
-            self.show_settings
-        )
+        current = self.pages.currentWidget()
 
-    def show_dashboard(self):
-        self.pages.setCurrentWidget(
-            self.dashboard_page
-        )
+        if current is not None:
+            current.refresh()
 
-        self.sidebar.set_active(
-            self.sidebar.dashboard_button
-        )
+    def show_toast(self, message, seconds=9):
+        self.toast.setText(message)
+        self.toast.adjustSize()
+        self._place_toast()
+        self.toast.show()
+        self.toast.raise_()
+        self.toast_timer.start(seconds * 1000)
 
-    def show_finance(self):
-        self.pages.setCurrentWidget(
-            self.finance_page
-        )
+    def _place_toast(self):
+        area = self.centralWidget().rect()
+        self.toast.move(area.right() - self.toast.width() - 40, area.bottom() - self.toast.height() - 36)
 
-        self.sidebar.set_active(
-            self.sidebar.finance_button
-        )
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
 
-    def show_imports(self):
-        self.pages.setCurrentWidget(
-            self.imports_page
-        )
+        if self.toast.isVisible():
+            self._place_toast()
 
-        self.sidebar.set_active(
-            self.sidebar.imports_button
-        )
+    def navigate(self, key):
+        page = self.page_by_key[key]
+        page.refresh()
+        self.pages.setCurrentWidget(page)
+        self.sidebar.set_active(key)
 
-    def show_career(self):
-        self.pages.setCurrentWidget(
-            self.career_page
-        )
+    def on_data_changed(self):
+        """Something was imported or edited: badges may need updating."""
 
-        self.sidebar.set_active(
-            self.sidebar.career_button
-        )
-
-    def show_tasks(self):
-        self.pages.setCurrentWidget(
-            self.tasks_page
-        )
-
-        self.sidebar.set_active(
-            self.sidebar.tasks_button
-        )
-
-    def show_settings(self):
-        self.pages.setCurrentWidget(
-            self.settings_page
-        )
-
-        self.sidebar.set_active(
-            self.sidebar.settings_button
-        )
+        self.sidebar.update_import_badge()

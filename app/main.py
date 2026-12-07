@@ -3,9 +3,18 @@ import sys
 
 from PySide6.QtWidgets import QApplication
 
-from ui.main_window import LifeOSWindow
 from database.database import initialize_database
 from imports.schedule import initialize_default_schedules
+from ui import theme
+from ui.main_window import LifeOSWindow
+
+
+def load_stylesheet() -> str:
+    # main.py lives inside the app directory, so ui/style.qss is relative to it.
+    stylesheet_path = Path(__file__).resolve().parent / "ui" / "style.qss"
+    text = stylesheet_path.read_text(encoding="utf-8")
+
+    return text.replace("@HAND@", theme.hand_family()).replace("@BODY@", theme.body_family())
 
 
 def main():
@@ -13,14 +22,9 @@ def main():
     initialize_default_schedules()
 
     app = QApplication(sys.argv)
-
-    # main.py lives inside the app directory.
-    # Therefore ui/style.qss is relative to this file's directory.
-    app_dir = Path(__file__).resolve().parent
-    stylesheet_path = app_dir / "ui" / "style.qss"
-
-    with open(stylesheet_path, "r", encoding="utf-8") as file:
-        app.setStyleSheet(file.read())
+    app.setApplicationName("LifeOS")
+    app.setFont(theme.body_font(10))
+    app.setStyleSheet(load_stylesheet())
 
     window = LifeOSWindow()
     window.show()

@@ -201,13 +201,20 @@ def get_import_status():
 
 
 def get_import_attention_count():
+    """
+    How many statements are due. Only institutions that have a working
+    importer count, so the sidebar does not nag about ones it can't read yet.
+    """
+
+    from imports.registry import SUPPORTED_INSTITUTIONS
 
     statuses = get_import_status()
 
     return sum(
         1
         for item in statuses
-        if item["status"] in (
+        if item["institution"] in SUPPORTED_INSTITUTIONS
+        and item["status"] in (
             "due",
             "overdue",
             "never_imported",

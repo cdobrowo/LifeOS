@@ -1,50 +1,31 @@
 from pathlib import Path
 
-
-SUPPORTED_INSTITUTIONS = (
-    "capital_one",
-    "advia",
-    "webull",
-    "vanguard",
-    "transamerica",
-    "coinbase",
-)
+from imports.importers.base import read_headers
+from imports.registry import default_registry
 
 
-def detect_institution(
-    file_path: Path,
-) -> str:
+def detect_importer(file_path: Path):
     """
-    Determine the likely financial institution from
-    the filename.
-
-    This is intentionally conservative.
-
-    We will add content-based detection after we have
-    the actual export files.
+    Work out which importer understands this file by looking at its
+    column headers rather than its name, so a renamed download still works.
     """
 
-    filename = file_path.name.lower()
+    file_path = Path(file_path)
 
-    if "capital" in filename:
-        return "capital_one"
+    if file_path.suffix.lower() != ".csv":
+        raise ValueError(f"{file_path.name} is not a CSV file. Download the statement as CSV.")
 
-    if "advia" in filename:
-        return "advia"
+    headers = read_headers(file_path)
+    importer = default_registry().detect(headers)
 
-    if "webull" in filename:
-        return "webull"
+    if importer is None:
+        raise ValueError(
+            f"Did not recognise the columns in {file_path.name}: "
+            f"{', '.join(headers) or 'no header row'}"
+        )
 
-    if "vanguard" in filename:
-        return "vanguard"
+    return importer
 
-    if "transamerica" in filename:
-        return "transamerica"
 
-    if "coinbase" in filename:
-        return "coinbase"
-
-    raise ValueError(
-        f"Unable to determine institution "
-        f"from filename: {file_path.name}"
-    )
+def detect_institution(file_path: Path) -> str:
+    return detect_importer(file_path).institution

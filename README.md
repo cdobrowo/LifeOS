@@ -1,276 +1,201 @@
 # LifeOS
 
-> **An open-source personal operating system for organizing, analyzing, and improving everyday life.**
+> **An open-source personal operating system for organizing, analyzing, and improving everyday life. It starts with money.**
 
-## Vision
+LifeOS is a desktop app that looks and feels like a scrap-paper notebook: torn papyrus pages, hand-drawn charts, sticky notes and highlighter. It reads your bank and credit card statements and shows where your money goes. It also helps you plan to spend less and build wealth.
 
-LifeOS is an open-source desktop application that brings together the tools people use to manage their lives into a single, secure platform.
-
-Rather than juggling separate applications for finances, investing, career planning, health tracking, task management, and personal goals, LifeOS provides one cohesive interface where everything works together.
-
-The objective is not simply to store information—it is to transform personal data into meaningful insights that help users make better decisions.
+Everything runs on your own computer. Statements are read locally and stored in a single SQLite file. Nothing is uploaded anywhere.
 
 ---
 
-LifeOS is universal by design.
+## What it does today
 
-No personal identity, financial information, or private configuration is included in the source code. All user and household information is configured at runtime.
+The first focus is an all-in-one **budget tracker and financial planner**.
 
-LifeOS supports individual and household perspectives while keeping financial data local by default.
+| Page | What it answers |
+| --- | --- |
+| **Today** | How is this month going? Spending vs. budget, income, what's left over, what was invested, plus "notes to self" that point out what's off and a short to-do list. |
+| **Overview** | Where do I stand? Net worth, cash, investments and debt, money in vs. out for the last 12 months, net worth over time, and every account with its balance. |
+| **Spending** | Where did it go? Spending by category against your budget, top merchants, recurring charges (subscriptions, memberships), and a searchable transaction list where you fix categories. |
+| **Budget** | What's my plan? A monthly budget per category, compared with what you actually spent and with your usual spending, plus a one-click "usual minus 10%" suggestion. |
+| **Plan & Goals** | What if I spent less? Cut flexible categories by a percentage, invest the difference, and see what it grows into over the years. Savings goals show their progress and how much to put aside each month. |
+| **Imports** | Bring in statements: pick CSV files or drop them in an inbox folder. Also shows an import schedule and history. |
+| **Settings** | Your name, your category rules and where your data lives. |
 
----
-# Why LifeOS?
+### How the money is counted
 
-Modern software is highly specialized.
-
-One application manages your finances.
-
-Another tracks your workouts.
-
-Another manages your calendar.
-
-Another tracks your investments.
-
-Another stores notes.
-
-Another helps you apply for jobs.
-
-LifeOS combines these disconnected systems into a unified experience where information flows naturally between modules.
-
-For example:
-
-* A paycheck automatically updates your cash balance, budget, savings rate, and net worth.
-* Completing a workout contributes to your health metrics and habit streaks.
-* Applying for a job updates career analytics and progress toward employment goals.
-* Completing daily tasks advances long-term objectives.
-
-The result is a single dashboard that reflects your entire life—not just one aspect of it.
+* **Amounts:** positive means money in, negative means money out.
+* **Transfers are ignored:** moving money between your own accounts is neither income nor spending. That includes card payments, transfers between checking and savings, and "PAYMENT THANK YOU" lines.
+* **Savings & Investing is not spending:** money sent to a brokerage or retirement account (Webull, Vanguard, Coinbase…) is shown as *invested*.
+* **Refunds** reduce spending in their category.
+* **Categories** are chosen in this order:
+  1. A category you set by hand. Rules never overwrite these.
+  2. Your merchant rules. Re-categorizing on the Spending page creates a rule for that merchant automatically.
+  3. The category supplied by the bank or card.
+  4. "Income" for money coming into a bank account.
+* **"Usual" spending** is the average of the last three *complete* months. A month only counts as complete once every account's statements cover it, so a half-downloaded month doesn't skew the averages.
 
 ---
 
-# Core Principles
+## Getting started
 
-## Privacy First
+Requires Python 3.11 or newer.
 
-Your data belongs to you.
+```bash
+git clone https://github.com/cdobrowo/LifeOS.git
+cd LifeOS
 
-LifeOS is designed to store data locally by default. Users remain in complete control of their information without requiring cloud services.
+python -m venv .venv
+.venv\Scripts\activate          # Windows
+# source .venv/bin/activate     # macOS / Linux
 
----
+pip install -r requirements.txt
+python app/main.py
+```
 
-## Data First
+### Getting statements in automatically
 
-Every piece of information should have a single source of truth.
+There are two ways, and you can use both:
 
-Instead of duplicating data across multiple modules, LifeOS stores information once and uses it everywhere it is needed.
+**1. Watch the Downloads folder (free, fully local).** This is on by default. When you download a statement CSV from your bank or card, LifeOS imports it within a few seconds while it's open, or the next time it starts.
 
----
+* Only Capital One and Advia statement formats are picked up. Other CSVs in the folder are never touched.
+* Imported statements are moved out of Downloads into LifeOS's private `imports/processed/` folder, which git ignores.
+* The folder, the on/off switch and the moving can all be changed in **Settings → Automatic import**.
 
-## Automation First
+**2. Bank connection through [SimpleFIN Bridge](https://bridge.simplefin.org) (small paid service, no downloading at all).**
 
-Routine tasks should be automated whenever possible.
+1. Connect your bank and card on the SimpleFIN Bridge website.
+2. Create a setup token there and paste it into **Imports → Automatic: bank connection**.
+3. Choose where each account goes: a new LifeOS account, an account you already import by CSV, or nowhere.
 
-Examples include:
+LifeOS then syncs whenever it opens, at most every 6 hours, and fetches up to 90 days of history the first time.
 
-* Importing financial transactions
-* Tracking investment performance
-* Updating recurring bills
-* Generating reports
-* Creating reminders
+* The access is read-only: it cannot move money.
+* The access key is stored in Windows Credential Manager via `keyring`, never in the project folder.
+* Your transactions do pass through SimpleFIN on their way to LifeOS.
+* When a synced account is also imported by CSV, transactions with the same amount within four days are matched instead of duplicated, whichever arrives first.
 
----
+There is no separate weekly background job. Syncing on start-up catches up on everything since the last run, and nothing has to keep running or hold your bank key in the background.
 
-## Modular Architecture
+### Importing statements by hand
 
-Every major component of LifeOS is designed as an independent module.
+1. In online banking, open the account's transactions, choose **Download / Export**, pick **CSV**, and take the widest date range offered.
+2. In LifeOS, go to **Imports → Choose CSV files…**. Or drop the files into `imports/incoming/` and press **Import inbox folder**.
+3. Sort anything uncategorized on the **Spending** page, then set your **Budget**.
 
-This allows contributors to add new capabilities without modifying the entire application.
+Re-importing is safe. A file that was already imported is skipped, and overlapping statements only add the transactions that are new.
 
----
+| Format | Recognised by its columns |
+| --- | --- |
+| Capital One credit card | `Transaction Date, Posted Date, Card No., Description, Category, Debit, Credit` |
+| Advia checking / savings | `Account Number, Post Date, Check, Description, Debit, Credit, Status, Balance, Classification` |
+| Any other bank (generic) | a date column, a description column, and `Amount` or `Debit`/`Credit` columns. The account is named after the file, e.g. `chase-checking.csv`. |
 
-## Built for the Long Term
-
-LifeOS is intended to grow over many years.
-
-New modules, integrations, and analytics should be easy to add while maintaining a stable foundation.
-
----
-
-# Planned Modules
-
-## Dashboard
-
-The central command center providing an overview of daily life.
-
-Features include:
-
-* Daily agenda
-* Tasks
-* Notifications
-* Goal progress
-* Financial summary
-* Health summary
-* Recent activity
+Accounts without an importer yet (401(k), brokerage, loans) can be added by hand on the **Overview** page with their current balance. They then count towards net worth and the planner.
 
 ---
 
-## Finance
+## Core principles
 
-* Accounts
-* Transactions
-* Budgets
-* Bills
-* Net Worth
-* Cash Flow
-* Spending Analytics
+**Privacy first.** Your data belongs to you. It is stored locally in `database/lifeos.db`. Only the last four digits of account numbers are kept. Statements, exports and the database are excluded from git by `.gitignore`.
 
----
+**Data first.** Every piece of information has one source of truth. Information is stored once and used everywhere it's needed.
 
-## Investing
+**Automation first.** Routine work is automated: importing, de-duplicating, categorizing, spotting recurring charges and writing the monthly notes.
 
-* Portfolio Management
-* Asset Allocation
-* Performance Tracking
-* Dividend Tracking
-* Watchlists
-* Investment Journal
+**Awareness, not gamification.** No points, streaks or badges. Every number should answer a question, e.g. "Restaurants is running 35% above your usual", not just "Spending chart".
+
+**Modular.** Each area (finance, career, tasks…) is an independent module under `app/modules/`.
 
 ---
 
-## Career
+## Project layout
 
-* Job Applications
-* Resume Management
-* Salary History
-* Skills
-* Certifications
-* Career Goals
+```
+app/
+  main.py                  start the app
+  database/
+    database.py            schema, migrations, default categories, rules and budgets
+    finance.py             all money queries: cash flow, spending, budgets, insights, goals
+  imports/
+    engine.py              hash → detect format → parse → store → track (+ CSV/sync matching)
+    folder_watch.py        automatic import from the Downloads folder
+    simplefin.py           SimpleFIN bank sync: token claim, fetch, account links
+    categorize.py          merchant clean-up, transfer detection, category rules
+    importers/             one parser per statement format (+ a generic fallback)
+    schedule.py            how often each account should be imported
+  planning/calc.py         compound growth, months-to-goal, required monthly saving
+  modules/                 one folder per page
+  ui/
+    theme.py               inks, papers, handwriting fonts, money formatting
+    sketch.py              hand-drawn lines, boxes, hatching, highlighter
+    paper.py               painted papyrus page, desk and kraft-paper cover
+    charts.py              hand-drawn bar, column and line charts
+    widgets.py             cards, sticky notes, sketched buttons, progress
+    auto_import.py         folder watcher + background bank sync, start-up checks
+    style.qss              fonts and ink colours
+docs/                      vision, architecture, database and design notes
+tests/                     pytest suite (uses made-up statements only)
+```
 
----
+Run the tests with:
 
-## Health
-
-* Workouts
-* Weight Tracking
-* Nutrition
-* Sleep
-* Personal Records
-
----
-
-## Goals
-
-* Long-Term Goals
-* Projects
-* Habits
-* Milestones
-* Progress Tracking
-
----
-
-## Analytics
-
-Powerful visualizations and reports built from every module inside LifeOS.
-
-Examples include:
-
-* Net worth trends
-* Spending habits
-* Goal completion rates
-* Career analytics
-* Investment performance
-* Personal productivity
+```bash
+python -m pytest
+```
 
 ---
 
-# Technology Stack
+## Technology stack
 
-| Component         | Technology   |
-| ----------------- | ------------ |
-| Language          | Python       |
-| Database          | SQLite       |
-| Desktop Framework | PySide6 (Qt) |
-| Data Processing   | Pandas       |
-| Visualization     | Plotly       |
-| Version Control   | Git          |
-| Testing           | Pytest       |
+| Component | Technology |
+| --- | --- |
+| Language | Python |
+| Desktop framework | PySide6 (Qt) |
+| Database | SQLite |
+| Charts and paper textures | Hand-drawn with QPainter |
+| Credential storage | keyring (Windows Credential Manager / macOS Keychain) |
+| Testing | Pytest |
 
----
-
-# Security
-
-LifeOS is built with security as a fundamental design principle.
-
-* Local-first architecture
-* Encrypted storage support
-* No personal data committed to version control
-* Separation of application code and user data
-* Open-source codebase for transparency and review
+The handwriting font is chosen from what is installed: **Ink Free** or **Segoe Print** on Windows, and **Bradley Hand** or **Comic Neue** elsewhere.
 
 ---
 
-# Roadmap
+## Roadmap
 
-### Version 0.1
+### Done (v0.3: money basics)
 
-* Project architecture
-* Database schema
-* Desktop framework
-* Dashboard prototype
+* Notebook-style desktop shell and hand-drawn UI
+* Local SQLite database with automatic migrations
+* Capital One, Advia and generic CSV importers with de-duplication
+* Auto-categorization with learnable merchant rules
+* Spending, budget, cash flow, net worth and recurring-charge views
+* What-if planner and savings goals
+* Automatic import from the Downloads folder
+* Optional bank sync through SimpleFIN Bridge
 
-### Version 0.2
+### Next
 
-* Task management
-* Goals
-* Notifications
+* Importers for Webull, Vanguard, Transamerica and Coinbase (holdings and balances)
+* Investments page: allocation, performance, dividends
+* Bills calendar and upcoming-payment reminders
+* Debt payoff planner (avalanche / snowball)
+* Optional encrypted database
 
-### Version 0.3
+### Later
 
-* Financial accounts
-* Transactions
-* Net worth
-
-### Version 0.4
-
-* Career management
-* Job application tracking
-
-### Version 0.5
-
-* Investment tracking
-
-### Version 0.6
-
+* Career: job applications, salary history, skills
+* Tasks, habits and goals beyond money
 * Health tracking
-
-### Version 1.0
-
-A stable desktop application integrating all core modules into a unified experience.
+* **v1.0:** a stable app with all core modules working together
 
 ---
 
-# Contributing
+## Contributing
 
-LifeOS is an open-source project, and contributions are welcome.
+Contributions are welcome: desktop development, UI design, database design, data visualization, importers for more banks, tests and documentation. Never include real financial data in issues, commits or test fixtures; use made-up statements as `tests/conftest.py` does.
 
-Areas of contribution include:
-
-* Desktop development
-* User interface design
-* Database architecture
-* Data visualization
-* Testing
-* Documentation
-* Feature development
-
-Please read the contribution guidelines before submitting pull requests.
-
----
-
-# License
+## License
 
 This project will be released under the MIT License.
-
----
-
-> **LifeOS is not just a productivity application. It is a personal operating system designed to help people understand, organize, and improve their lives through thoughtful software, meaningful analytics, and complete ownership of their data.**

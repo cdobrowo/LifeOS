@@ -1,199 +1,78 @@
-from PySide6.QtCore import Qt
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
-    QWidget,
-    QVBoxLayout,
-    QPushButton,
+    QButtonGroup,
     QLabel,
-    QFrame,
-    QHBoxLayout,
+    QVBoxLayout,
+    QWidget,
 )
 
 from imports.schedule import get_import_attention_count
+from ui.paper import kraft_pixmap
+from ui.widgets import NavButton
 
 
 class Sidebar(QWidget):
+    """
+    The kraft-paper notebook cover with section tabs.
 
-    def __init__(self):
+    sections: list of (heading or None, [(key, label), ...])
+    """
+
+    def __init__(self, sections):
         super().__init__()
 
-        self.setFixedWidth(220)
+        self.setFixedWidth(230)
 
-        layout = QVBoxLayout()
-        layout.setContentsMargins(
-            20,
-            30,
-            20,
-            30,
-        )
-        layout.setSpacing(8)
-
-        self.setLayout(layout)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 30, 34, 26)
+        layout.setSpacing(2)
 
         title = QLabel("LifeOS")
         title.setObjectName("sidebarTitle")
 
-        subtitle = QLabel(
-            "Personal Operating System"
-        )
-        subtitle.setObjectName(
-            "sidebarSubtitle"
-        )
+        subtitle = QLabel("my money notebook")
+        subtitle.setObjectName("sidebarSubtitle")
 
         layout.addWidget(title)
         layout.addWidget(subtitle)
+        layout.addSpacing(26)
 
-        separator = QFrame()
-        separator.setFrameShape(
-            QFrame.HLine
-        )
+        self.buttons = {}
+        self.group = QButtonGroup(self)
+        self.group.setExclusive(True)
 
-        layout.addWidget(separator)
-        layout.addSpacing(20)
+        for heading, entries in sections:
+            if heading == "-":
+                layout.addStretch()
+                heading = None
 
-        self.dashboard_button = QPushButton(
-            "Dashboard"
-        )
+            if heading:
+                caption = QLabel(heading)
+                caption.setObjectName("sidebarHeading")
+                layout.addSpacing(12)
+                layout.addWidget(caption)
 
-        self.finance_button = QPushButton(
-            "Finance"
-        )
-
-        self.imports_button = QPushButton(
-            "Imports"
-        )
-
-        self.career_button = QPushButton(
-            "Career"
-        )
-
-        self.tasks_button = QPushButton(
-            "Tasks"
-        )
-
-        self.settings_button = QPushButton(
-            "Settings"
-        )
-
-        self.buttons = [
-            self.dashboard_button,
-            self.finance_button,
-            self.imports_button,
-            self.career_button,
-            self.tasks_button,
-            self.settings_button,
-        ]
-
-        layout.addWidget(
-            self.dashboard_button
-        )
-
-        layout.addWidget(
-            self.finance_button
-        )
-
-        self.imports_container = (
-            QWidget()
-        )
-
-        imports_layout = QHBoxLayout()
-        imports_layout.setContentsMargins(
-            0,
-            0,
-            0,
-            0,
-        )
-        imports_layout.setSpacing(8)
-
-        self.imports_container.setLayout(
-            imports_layout
-        )
-
-        imports_layout.addWidget(
-            self.imports_button
-        )
-
-        self.import_badge = QLabel()
-
-        self.import_badge.setAlignment(
-            Qt.AlignCenter
-        )
-
-        self.import_badge.setFixedSize(
-            22,
-            22,
-        )
-
-        self.import_badge.setStyleSheet(
-            """
-            QLabel {
-                background-color: #f4b8b8;
-                color: #7a2020;
-                border-radius: 11px;
-                font-size: 11px;
-                font-weight: bold;
-            }
-            """
-        )
-
-        imports_layout.addWidget(
-            self.import_badge
-        )
-
-        layout.addWidget(
-            self.imports_container
-        )
-
-        layout.addWidget(
-            self.career_button
-        )
-
-        layout.addWidget(
-            self.tasks_button
-        )
-
-        layout.addStretch()
-
-        layout.addWidget(
-            self.settings_button
-        )
+            for key, text in entries:
+                button = NavButton(text)
+                self.group.addButton(button)
+                self.buttons[key] = button
+                layout.addWidget(button)
 
         self.update_import_badge()
 
-        self.set_active(
-            self.dashboard_button
-        )
-
     def update_import_badge(self):
+        button = self.buttons.get("imports")
 
-        count = get_import_attention_count()
+        if button is not None:
+            button.set_badge(get_import_attention_count())
 
-        if count > 0:
+    def set_active(self, key):
+        button = self.buttons.get(key)
 
-            self.import_badge.setText(
-                str(count)
-            )
+        if button is not None:
+            button.setChecked(True)
 
-            self.import_badge.show()
-
-        else:
-
-            self.import_badge.hide()
-
-    def set_active(self, active_button):
-
-        for button in self.buttons:
-
-            button.setProperty(
-                "active",
-                button is active_button,
-            )
-
-            button.style().unpolish(
-                button
-            )
-
-            button.style().polish(
-                button
-            )
-
-            button.update()
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.drawPixmap(0, 0, kraft_pixmap(self.width(), self.height()))
+        painter.end()
