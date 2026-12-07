@@ -96,11 +96,11 @@ class DashboardPage(PaperPage):
                         else "  Every transaction has a category"), "handText", wrap=True))
         todo.add(label("☐  Check this month's budget", "handText", wrap=True))
         todo.add(label("☐  Move something toward a goal", "handText", wrap=True))
-        todo.add_layout(row(SketchButton("Import", primary=True), SketchButton("Sort spending"), None))
-
-        buttons = todo.findChildren(SketchButton)
-        buttons[0].clicked.connect(lambda: self.navigate("imports"))
-        buttons[1].clicked.connect(lambda: self.navigate("spending"))
+        download = SketchButton("Download statements", primary=True)
+        download.clicked.connect(lambda: self.window().start_download())
+        sort = SketchButton("Sort spending")
+        sort.clicked.connect(lambda: self.navigate("spending"))
+        todo.add_layout(row(download, sort, None))
 
         columns.addWidget(todo, 2)
         self.content.addLayout(columns)

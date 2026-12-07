@@ -1,4 +1,8 @@
-from PySide6.QtCore import QTimer
+import json
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import QProcess, QTimer
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -8,6 +12,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from database.database import PROJECT_ROOT
+from imports.engine import ImportEngine
+from imports.folder_watch import summarize
 from ui.auto_import import AutoImporter
 from ui.paper import desk_pixmap
 from ui.sidebar import Sidebar
@@ -42,6 +49,9 @@ NAVIGATION = [
 ]
 
 
+APP_DIR = Path(__file__).resolve().parents[1]
+
+
 class Desk(QWidget):
     """The wooden-ish desk the notebook lies on."""
 
@@ -53,9 +63,10 @@ class Desk(QWidget):
 
 class LifeOSWindow(QMainWindow):
 
-    def __init__(self):
+    def __init__(self, start_download: bool = False):
         super().__init__()
 
+        self.download_process = None
         self.setWindowTitle("LifeOS")
         self.resize(1320, 880)
         self.setMinimumSize(980, 640)
@@ -104,14 +115,68 @@ class LifeOSWindow(QMainWindow):
         # Let the window appear first, then look for new statements.
         QTimer.singleShot(800, self.auto_importer.run_startup)
 
-    def on_auto_import(self, message):
-        self.show_toast(message)
-        self.on_data_changed()
+        if start_download:
+            QTimer.singleShot(1500, self.start_download)
 
+    # --------------------------------------------------------
+    # Assisted download (runs app/fetch_statements.py)
+    # --------------------------------------------------------
+
+    def downloading(self) -> bool:
+        return self.download_process is not None
+
+    def start_download(self):
+        if self.downloading():
+            self.show_toast("The bank browser is already open.")
+            return
+
+        self.download_process = QProcess(self)
+        self.download_process.setWorkingDirectory(str(APP_DIR))
+        self.download_process.finished.connect(self._download_finished)
+        # pythonw has no console window to flash up.
+        python = Path(sys.executable).with_name("pythonw.exe")
+        python = python if python.exists() else Path(sys.executable)
+        self.download_process.start(str(python), [str(APP_DIR / "fetch_statements.py")])
+
+        self.show_toast(
+            "Opening the bank browser. Follow the yellow LifeOS bar at the bottom of each bank's page; "
+            "close the browser when you're done.",
+            seconds=14,
+        )
+        self._refresh_current()
+
+    def _download_finished(self, exit_code, _status):
+        self.download_process = None
+        message = ""
+
+        try:
+            log = json.loads((PROJECT_ROOT / "imports" / "last-download.log").read_text(encoding="utf-8"))
+        except Exception:
+            log = {"ok": exit_code == 0}
+
+        if not log.get("ok"):
+            message = f"The bank browser stopped: {log.get('error', 'unknown problem')}"
+
+        results = ImportEngine().process_inbox()
+        imported = summarize(results, "the bank browser")
+
+        if imported:
+            message = imported + (f". {message}" if message else "")
+        elif not message:
+            message = "Bank browser closed: no new statements downloaded."
+
+        self.on_auto_import(message)
+
+    def _refresh_current(self):
         current = self.pages.currentWidget()
 
         if current is not None:
             current.refresh()
+
+    def on_auto_import(self, message):
+        self.show_toast(message)
+        self.on_data_changed()
+        self._refresh_current()
 
     def show_toast(self, message, seconds=9):
         self.toast.setText(message)

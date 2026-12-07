@@ -295,10 +295,7 @@ class ImportEngine:
                 connection.close()
 
     @staticmethod
-    def _account_id(connection, cache, institution, name, mask, account_type, account_id=None):
-        if account_id:
-            return account_id
-
+    def _account_id(connection, cache, institution, name, mask, account_type):
         key = (institution, mask or name)
 
         if key in cache:
@@ -339,13 +336,8 @@ class ImportEngine:
 
         for txn in parsed.transactions:
             account_id = self._account_id(
-                connection, accounts, txn.institution, txn.account_name, txn.account_mask, txn.account_type,
-                txn.account_id,
+                connection, accounts, txn.institution, txn.account_name, txn.account_mask, txn.account_type
             )
-
-            if self._matches_existing(connection, account_id, txn):
-                skipped += 1
-                continue
 
             transfer = is_transfer(txn.description, txn.original_category)
             category = None
@@ -391,7 +383,7 @@ class ImportEngine:
         for snapshot in parsed.balances:
             account_id = self._account_id(
                 connection, accounts, snapshot.institution, snapshot.account_name,
-                snapshot.account_mask, snapshot.account_type, snapshot.account_id,
+                snapshot.account_mask, snapshot.account_type,
             )
 
             connection.execute(
@@ -406,120 +398,6 @@ class ImportEngine:
             )
 
         return imported, skipped
-
-    @staticmethod
-    def _matches_existing(connection, account_id, txn) -> bool:
-        """
-        True when the transaction is already in the account under another
-        source. A bank sync and a CSV of the same account describe the same
-        purchases with different ids (and sometimes dates a day or two apart),
-        so a synced row and a CSV row with the same amount within four days
-        are treated as one. Each row can stand in for only one other.
-        """
-
-        if not txn.source_id:
-            return False
-
-        if connection.execute(
-            "SELECT 1 FROM financial_transaction WHERE account_id = ? AND matched_source_id = ?",
-            (account_id, txn.source_id),
-        ).fetchone():
-            return True
-
-        # Already stored under its own id: INSERT OR IGNORE will skip it.
-        if connection.execute(
-            "SELECT 1 FROM financial_transaction WHERE account_id = ? AND source_id = ?",
-            (account_id, txn.source_id),
-        ).fetchone():
-            return False
-
-        synced = txn.source_id.startswith("sf:")
-
-        when = txn.transaction_date
-        twin = connection.execute(
-            """
-            SELECT id FROM financial_transaction
-            WHERE account_id = ?
-              AND matched_source_id IS NULL
-              AND (COALESCE(source_id, '') LIKE 'sf:%') = ?
-              AND ROUND(amount, 2) = ROUND(?, 2)
-              AND transaction_date BETWEEN ? AND ?
-            ORDER BY ABS(julianday(transaction_date) - julianday(?))
-            LIMIT 1
-            """,
-            (
-                account_id,
-                int(not synced),
-                txn.amount,
-                (when - timedelta(days=4)).isoformat(),
-                (when + timedelta(days=4)).isoformat(),
-                when.isoformat(),
-            ),
-        ).fetchone()
-
-        if twin:
-            connection.execute(
-                "UPDATE financial_transaction SET matched_source_id = ? WHERE id = ?",
-                (txn.source_id, twin["id"]),
-            )
-            return True
-
-        return False
-
-    def store_parsed(self, parsed, label: str) -> ImportResult:
-        """Store transactions that did not come from a file (bank sync)."""
-
-        connection = get_connection()
-
-        try:
-            import_id = self._record(
-                parsed.institution,
-                label,
-                hashlib.sha256(label.encode("utf-8")).hexdigest(),
-                parsed.import_type,
-                "processing",
-                connection=connection,
-            )
-
-            imported, skipped = self._store(connection, parsed, import_id)
-
-            connection.execute(
-                """
-                UPDATE finance_import
-                SET status = 'imported', records_read = ?, records_imported = ?, records_skipped = ?
-                WHERE id = ?
-                """,
-                (parsed.rows_read, imported, skipped + parsed.rows_skipped, import_id),
-            )
-
-            # Synced accounts that are also imported by CSV count as up to date.
-            institutions = {
-                row["institution"]
-                for row in connection.execute(
-                    f"""
-                    SELECT DISTINCT institution FROM account
-                    WHERE id IN ({",".join("?" * len(parsed.transactions))})
-                    """,
-                    [t.account_id for t in parsed.transactions],
-                )
-            } if parsed.transactions else set()
-
-            for institution in institutions:
-                for row in connection.execute(
-                    "SELECT import_type FROM finance_import_schedule WHERE institution = ?", (institution,)
-                ).fetchall():
-                    self._update_schedule(connection, institution, row["import_type"])
-
-            connection.commit()
-
-        except Exception:
-            connection.rollback()
-            raise
-
-        finally:
-            connection.close()
-
-        return ImportResult(parsed.institution, label, "imported", parsed.rows_read, imported, skipped + parsed.rows_skipped)
 
     @staticmethod
     def _update_schedule(connection, institution, import_type):

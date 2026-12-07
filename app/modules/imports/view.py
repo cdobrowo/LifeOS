@@ -1,11 +1,10 @@
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QComboBox, QFileDialog, QLineEdit, QMessageBox
+from PySide6.QtWidgets import QFileDialog, QMessageBox
 
-from database import finance
+import reminders
 from database.database import get_connection
-from imports import folder_watch, simplefin
+from imports import assisted, folder_watch
 from imports.engine import ImportEngine
-from ui import auto_import, theme
+from ui import auto_import
 from imports.registry import SUPPORTED_INSTITUTIONS
 from imports.schedule import get_import_status
 from ui.paper_page import PaperPage
@@ -42,6 +41,26 @@ class ImportsPage(PaperPage):
     def build(self):
         engine = ImportEngine()
 
+        # ---- assisted download -----------------------------------------------
+        fetch = SketchCard(
+            "Download statements",
+            "Opens your banks one after another in LifeOS's own browser window. Log in as usual "
+            "and click Download / Export → CSV; a yellow LifeOS bar on each page says what to pick. "
+            "Every CSV you download goes straight into LifeOS. Your password is typed into the "
+            "bank's own page and never seen or stored by LifeOS.",
+            style="sticky",
+            seed="imports-fetch",
+        )
+        window = self.window()
+        busy = hasattr(window, "downloading") and window.downloading()
+        go = SketchButton("Bank browser is open…" if busy else "Download statements", primary=True)
+        go.setEnabled(not busy)
+        go.clicked.connect(self._start_download)
+        fetch.add_layout(row(go, None))
+        fetch.add(note("The browser remembers your login and “remember this device” between visits. "
+                       f"Its profile is kept in {assisted.profile_dir()}, outside the project."))
+        self.content.addWidget(fetch)
+
         # ---- import -------------------------------------------------------
         card = SketchCard("Add statements", seed="imports-add")
         card.add(label(
@@ -62,7 +81,6 @@ class ImportsPage(PaperPage):
         self.content.addWidget(card)
 
         self.content.addWidget(self._automatic_card())
-        self.content.addWidget(self._bank_connection_card())
 
         # ---- how to download -------------------------------------------------
         howto = SketchCard("Where to find the CSV", style="sticky", seed="imports-howto")
@@ -141,12 +159,24 @@ class ImportsPage(PaperPage):
         if folder_watch.move_after_import():
             card.add(note("Imported statements are moved out of the folder into LifeOS's private imports folder."))
 
+        if reminders.supported() and reminders.reminder_enabled():
+            card.add(note(f"Weekly reminder: {reminders.reminder_day()}s at {reminders.reminder_time()}, "
+                          "only when a statement is due."))
+        elif reminders.supported():
+            card.add(note("Tip: turn on the weekly reminder in Settings so you never forget to download."))
+
         check = SketchButton("Check folder now")
         check.clicked.connect(self._check_folder)
         settings = SketchButton("Settings")
         settings.clicked.connect(lambda: self.navigate("settings"))
         card.add_layout(row(check, settings, None))
         return card
+
+    def _start_download(self):
+        window = self.window()
+
+        if hasattr(window, "start_download"):
+            window.start_download()
 
     def _check_folder(self):
         importer = auto_import.instance()
@@ -156,143 +186,6 @@ class ImportsPage(PaperPage):
             QMessageBox.information(self, "LifeOS", "No new statements in the folder.")
 
         self.refresh()
-
-    # ------------------------------------------------------------------
-    # Automatic: bank connection (SimpleFIN)
-    # ------------------------------------------------------------------
-
-    def _bank_connection_card(self):
-        card = SketchCard(
-            "Automatic: bank connection",
-            "No downloading at all: LifeOS fetches new transactions itself when it opens.",
-            seed="imports-simplefin",
-        )
-
-        if not simplefin.is_connected():
-            card.add(label(
-                "This uses SimpleFIN Bridge, a small paid service that connects to your banks "
-                "with read-only access (it cannot move money). Your transactions pass through SimpleFIN "
-                "to reach LifeOS; everything else stays on this computer.",
-                "handText", wrap=True,
-            ))
-            card.add(label("1.  Make an account at bridge.simplefin.org and connect your bank and card there.", "handText", wrap=True))
-            card.add(label("2.  Create a setup token there and paste it below. It works once.", "handText", wrap=True))
-            card.add(label("3.  Choose which accounts to import. That's it.", "handText", wrap=True))
-
-            token = QLineEdit()
-            token.setEchoMode(QLineEdit.Password)
-            token.setPlaceholderText("paste setup token")
-            connect = SketchButton("Connect", primary=True)
-            connect.clicked.connect(lambda: self._connect(token.text()))
-            card.add_layout(row(token, connect))
-            card.add(note("The access key is kept in Windows Credential Manager, never in the project folder or on GitHub."))
-            return card
-
-        previous = simplefin.last_sync()
-        importer = auto_import.instance()
-        status = "syncing now…" if importer and importer.syncing else (
-            f"last synced {previous:%b %d, %I:%M %p}" if previous else "not synced yet")
-        card.add(label(f"☑  Connected: {status}. Syncs each time LifeOS opens (at most every 6 hours).", "handText", wrap=True))
-
-        accounts = simplefin.get_simplefin_accounts()
-        pending = [a for a in accounts if a["status"] == "pending"]
-        linked = [a for a in accounts if a["status"] == "linked"]
-
-        if pending:
-            card.add(label("New accounts: where should each one go?", "cardTitle"))
-            card.add(note("If you already import an account by CSV, pick it: transactions you already have "
-                          "are matched, not duplicated."))
-            existing = finance.get_accounts()
-            masks = self._account_masks()
-            choices = []
-
-            for sf in pending:
-                box = QComboBox()
-                box.addItem("a new LifeOS account", "new")
-
-                for account in existing:
-                    box.addItem(f"same as: {account['name']}", account["id"])
-
-                box.addItem("don't import", "ignore")
-
-                suggestion = simplefin.suggest_link(sf, [dict(a, account_mask=masks.get(a["id"])) for a in existing])
-
-                if suggestion is not None:
-                    box.setCurrentIndex(box.findData(suggestion))
-
-                balance = f" ({theme.money(sf['balance'], cents=True)})" if sf["balance"] is not None else ""
-                card.add_layout(row(label(f"{sf['org']} · {sf['name']}{balance}", "handText"), box, None))
-                choices.append((sf["sf_id"], box))
-
-            save = SketchButton("Save and import", primary=True)
-            save.clicked.connect(lambda: self._save_links(choices))
-            card.add_layout(row(save, None))
-
-        for sf in linked:
-            card.add(label(f"{sf['org']} · {sf['name']}  →  {sf['linked_name']}", "handText", wrap=True))
-
-        sync_now = SketchButton("Sync now", primary=not pending)
-        sync_now.clicked.connect(self._sync_now)
-        disconnect = SketchButton("Disconnect")
-        disconnect.clicked.connect(self._disconnect)
-        card.add_layout(row(sync_now, disconnect, None))
-        return card
-
-    @staticmethod
-    def _account_masks():
-        connection = get_connection()
-
-        try:
-            return {row["id"]: row["account_mask"] for row in connection.execute("SELECT id, account_mask FROM account")}
-
-        finally:
-            connection.close()
-
-    def _connect(self, token):
-        if not token.strip():
-            QMessageBox.information(self, "LifeOS", "Paste the setup token from SimpleFIN Bridge first.")
-            return
-
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-
-        try:
-            access_url = simplefin.claim_access_url(token)
-            simplefin.save_access_url(access_url)
-            simplefin.sync(access_url)
-
-        except Exception as error:
-            QApplication.restoreOverrideCursor()
-            QMessageBox.warning(self, "LifeOS", f"Could not connect.\n\n{error}")
-            return
-
-        QApplication.restoreOverrideCursor()
-        self.refresh()
-        QMessageBox.information(self, "LifeOS", "Connected. Now choose where each account should go.")
-
-    def _save_links(self, choices):
-        for sf_id, box in choices:
-            simplefin.set_link(sf_id, box.currentData())
-
-        self._sync_now()
-
-    def _sync_now(self):
-        importer = auto_import.instance()
-
-        if importer is not None:
-            importer.start_sync(force=True)
-
-        self.refresh()
-
-    def _disconnect(self):
-        answer = QMessageBox.question(
-            self, "LifeOS",
-            "Disconnect from SimpleFIN? Transactions already imported stay. "
-            "You can also revoke LifeOS's access on the SimpleFIN Bridge website.",
-        )
-
-        if answer == QMessageBox.Yes:
-            simplefin.disconnect()
-            self.refresh()
 
     @staticmethod
     def _history():

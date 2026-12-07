@@ -26,7 +26,8 @@ def main():
     app.setFont(theme.body_font(10))
     app.setStyleSheet(load_stylesheet())
 
-    window = LifeOSWindow()
+    # --download: open the bank browser straight away (used by the weekly reminder).
+    window = LifeOSWindow(start_download="--download" in sys.argv)
     window.show()
 
     sys.exit(app.exec())

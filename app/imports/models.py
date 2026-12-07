@@ -45,9 +45,6 @@ class NormalizedTransaction:
 
     original_category: Optional[str] = None
 
-    # Set when the target LifeOS account is already known (bank sync).
-    account_id: Optional[int] = None
-
 
 @dataclass
 class BalanceSnapshot:
@@ -57,7 +54,6 @@ class BalanceSnapshot:
     account_type: str
     balance_date: date
     balance: float
-    account_id: Optional[int] = None
 
 
 @dataclass

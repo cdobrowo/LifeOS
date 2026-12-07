@@ -1,9 +1,11 @@
 from pathlib import Path
 
-from PySide6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QLineEdit, QMessageBox
+from PySide6.QtCore import QTime
+from PySide6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QLineEdit, QMessageBox, QTimeEdit
 
 from database import finance
 from database.database import DATABASE_PATH, get_setting, set_setting
+import reminders
 from imports import folder_watch
 from ui import auto_import
 from ui.paper_page import PaperPage
@@ -48,6 +50,8 @@ class SettingsPage(PaperPage):
         auto.add_layout(row(save_auto, None))
         self.content.addWidget(auto)
 
+        self.content.addWidget(self._reminder_card())
+
         # ---- rules --------------------------------------------------------------
         rules = SketchCard(
             "Category rules",
@@ -86,6 +90,78 @@ class SettingsPage(PaperPage):
         data.add(label(f"Everything is stored in one file on this computer:\n{DATABASE_PATH}", "insight", wrap=True))
         data.add(label("Back it up by copying that file. It is excluded from git, so it never ends up on GitHub.", "insight", wrap=True))
         self.content.addWidget(data)
+
+    # ------------------------------------------------------------------
+    # Weekly reminder
+    # ------------------------------------------------------------------
+
+    def _reminder_card(self):
+        card = SketchCard(
+            "Weekly reminder",
+            "A Windows notification on the day you pick, only when a statement is due. "
+            "It works even when LifeOS is closed; clicking it opens LifeOS.",
+            seed="settings-reminder",
+        )
+
+        if not reminders.supported():
+            card.add(empty_state("Reminders are only available on Windows for now."))
+            return card
+
+        installed = reminders.is_installed()
+
+        if installed:
+            status = f"☑  On: {reminders.reminder_day()}s at {reminders.reminder_time()}."
+        else:
+            status = "☐  Off."
+
+        card.add(label(status, "handText"))
+
+        day = QComboBox()
+        day.addItems(reminders.DAYS)
+        day.setCurrentText(reminders.reminder_day())
+
+        hour, minute = (int(part) for part in reminders.reminder_time().split(":"))
+        when = QTimeEdit(QTime(hour, minute))
+        when.setDisplayFormat("h:mm AP")
+
+        save = SketchButton("Turn on" if not installed else "Update", primary=True)
+        save.clicked.connect(lambda: self._install_reminder(day.currentText(), when.time()))
+        card.add_layout(row(label("every", "handText"), day, label("at", "handText"), when, save, None, spacing=10))
+
+        test = SketchButton("Send a test reminder")
+        test.clicked.connect(self._test_reminder)
+        buttons = [test]
+
+        if installed:
+            off = SketchButton("Turn off")
+            off.clicked.connect(self._uninstall_reminder)
+            buttons.append(off)
+
+        card.add_layout(row(*buttons, None))
+        card.add(note("It appears in Windows Task Scheduler as “LifeOS statement reminder”. "
+                      "If the computer is off at that time, it runs as soon as it's back on."))
+        return card
+
+    def _install_reminder(self, day, time):
+        try:
+            reminders.install(day, time.toString("HH:mm"))
+        except Exception as error:
+            QMessageBox.warning(self, "LifeOS", f"Windows didn't accept the reminder.\n\n{error}")
+            return
+
+        self.refresh()
+
+    def _uninstall_reminder(self):
+        reminders.uninstall()
+        self.refresh()
+
+    def _test_reminder(self):
+        import subprocess
+
+        subprocess.Popen(
+            [str(reminders.pythonw()), str(reminders.SCRIPT), "--test"],
+            cwd=str(reminders.APP_DIR),
+        )
 
     def _browse(self, folder_box):
         chosen = QFileDialog.getExistingDirectory(self, "Folder to watch for statements", folder_box.text())

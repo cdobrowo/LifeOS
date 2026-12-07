@@ -139,7 +139,7 @@ QToolTip {
 
 /* ---------- form fields: "fill in the blank" lines ---------- */
 
-QLineEdit, QComboBox, QDoubleSpinBox, QSpinBox, QDateEdit {
+QLineEdit, QComboBox, QDoubleSpinBox, QSpinBox, QDateEdit, QTimeEdit {
     background: rgba(255, 255, 255, 60);
     border: none;
     border-bottom: 1px dashed #6A6258;
@@ -151,7 +151,7 @@ QLineEdit, QComboBox, QDoubleSpinBox, QSpinBox, QDateEdit {
     selection-color: #2E2A26;
 }
 
-QLineEdit:focus, QComboBox:focus, QDoubleSpinBox:focus, QSpinBox:focus, QDateEdit:focus {
+QLineEdit:focus, QComboBox:focus, QDoubleSpinBox:focus, QSpinBox:focus, QDateEdit:focus, QTimeEdit:focus {
     border-bottom: 2px solid #2F4B7C;
     background: rgba(255, 255, 255, 110);
 }
@@ -171,7 +171,8 @@ QComboBox QAbstractItemView {
 }
 
 QDoubleSpinBox::up-button, QDoubleSpinBox::down-button,
-QSpinBox::up-button, QSpinBox::down-button {
+QSpinBox::up-button, QSpinBox::down-button,
+QTimeEdit::up-button, QTimeEdit::down-button {
     width: 0;
     border: none;
 }

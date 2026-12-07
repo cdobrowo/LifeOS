@@ -55,28 +55,30 @@ python app/main.py
 
 ### Getting statements in automatically
 
-There are two ways, and you can use both:
+Banks don't offer a free way for personal software to fetch transactions directly, so LifeOS makes the weekly download as painless as possible, for free and entirely on your computer.
 
-**1. Watch the Downloads folder (free, fully local).** This is on by default. When you download a statement CSV from your bank or card, LifeOS imports it within a few seconds while it's open, or the next time it starts.
+**Assisted download (Download statements button).** LifeOS opens your banks one after another in its own Google Chrome window (Edge if Chrome isn't installed), with a yellow LifeOS bar on each page that says what to download and from which date.
+
+* You log in yourself, including any two-factor code. Your password goes into the bank's own page and LifeOS never sees or stores it.
+* Every CSV you download in that window is saved straight into LifeOS and imported when you close the browser.
+* The browser keeps its own profile, so logins and "remember this device" persist between weeks. The profile lives in `%LOCALAPPDATA%\LifeOS\bank-browser-chrome`, outside the project and away from git, and is separate from your everyday browser.
+* Start it from **Imports**, from **Today**, or by clicking the weekly reminder.
+* Banks change their websites and sometimes resist automated browsers. If a bank misbehaves in that window, download in your normal browser instead: the Downloads folder watch below picks the file up.
+* First-time setup: `python -m playwright install chromium` is only needed if neither Edge nor Chrome is installed.
+
+**Downloads folder watch (on by default).** When you download a statement CSV from your bank or card, LifeOS imports it within a few seconds while it's open, or the next time it starts.
 
 * Only Capital One and Advia statement formats are picked up. Other CSVs in the folder are never touched.
 * Imported statements are moved out of Downloads into LifeOS's private `imports/processed/` folder, which git ignores.
-* The folder, the on/off switch and the moving can all be changed in **Settings → Automatic import**.
+* The folder, the on/off switch and the moving can be changed in **Settings → Automatic import**.
 
-**2. Bank connection through [SimpleFIN Bridge](https://bridge.simplefin.org) (small paid service, no downloading at all).**
+**Weekly reminder (Windows).** Turn it on in **Settings → Weekly reminder** and pick a day and time.
 
-1. Connect your bank and card on the SimpleFIN Bridge website.
-2. Create a setup token there and paste it into **Imports → Automatic: bank connection**.
-3. Choose where each account goes: a new LifeOS account, an account you already import by CSV, or nowhere.
-
-LifeOS then syncs whenever it opens, at most every 6 hours, and fetches up to 90 days of history the first time.
-
-* The access is read-only: it cannot move money.
-* The access key is stored in Windows Credential Manager via `keyring`, never in the project folder.
-* Your transactions do pass through SimpleFIN on their way to LifeOS.
-* When a synced account is also imported by CSV, transactions with the same amount within four days are matched instead of duplicated, whichever arrives first.
-
-There is no separate weekly background job. Syncing on start-up catches up on everything since the last run, and nothing has to keep running or hold your bank key in the background.
+* A Windows scheduled task (`LifeOS statement reminder`) runs a small check, even when LifeOS is closed.
+* Only if a statement is due does it show a notification: "Your Capital One statement is due…".
+* Clicking the notification opens LifeOS and the bank browser.
+* If the computer is off at that time, it runs as soon as the computer is back on.
+* "Turn off" removes the task completely.
 
 ### Importing statements by hand
 
@@ -119,12 +121,15 @@ app/
     database.py            schema, migrations, default categories, rules and budgets
     finance.py             all money queries: cash flow, spending, budgets, insights, goals
   imports/
-    engine.py              hash → detect format → parse → store → track (+ CSV/sync matching)
+    engine.py              hash → detect format → parse → store → track
     folder_watch.py        automatic import from the Downloads folder
-    simplefin.py           SimpleFIN bank sync: token claim, fetch, account links
+    assisted.py            banks, start dates and instructions for the assisted download
     categorize.py          merchant clean-up, transfer detection, category rules
     importers/             one parser per statement format (+ a generic fallback)
     schedule.py            how often each account should be imported
+  fetch_statements.py      the assisted-download browser (Playwright)
+  reminders.py             weekly reminder: what's due, Windows scheduled task
+  remind.py                run by the scheduled task; shows the notification
   planning/calc.py         compound growth, months-to-goal, required monthly saving
   modules/                 one folder per page
   ui/
@@ -133,7 +138,7 @@ app/
     paper.py               painted papyrus page, desk and kraft-paper cover
     charts.py              hand-drawn bar, column and line charts
     widgets.py             cards, sticky notes, sketched buttons, progress
-    auto_import.py         folder watcher + background bank sync, start-up checks
+    auto_import.py         Downloads folder watcher and start-up check
     style.qss              fonts and ink colours
 docs/                      vision, architecture, database and design notes
 tests/                     pytest suite (uses made-up statements only)
@@ -155,7 +160,7 @@ python -m pytest
 | Desktop framework | PySide6 (Qt) |
 | Database | SQLite |
 | Charts and paper textures | Hand-drawn with QPainter |
-| Credential storage | keyring (Windows Credential Manager / macOS Keychain) |
+| Browser automation | Playwright, driving the installed Chrome (or Edge) |
 | Testing | Pytest |
 
 The handwriting font is chosen from what is installed: **Ink Free** or **Segoe Print** on Windows, and **Bradley Hand** or **Comic Neue** elsewhere.
@@ -173,7 +178,8 @@ The handwriting font is chosen from what is installed: **Ink Free** or **Segoe P
 * Spending, budget, cash flow, net worth and recurring-charge views
 * What-if planner and savings goals
 * Automatic import from the Downloads folder
-* Optional bank sync through SimpleFIN Bridge
+* Weekly Windows reminder when a statement is due
+* Assisted statement download in a LifeOS browser window
 
 ### Next
 

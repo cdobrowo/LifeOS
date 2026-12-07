@@ -415,8 +415,6 @@ _ADDED_COLUMNS = {
         "source_id": "TEXT",
         "import_id": "INTEGER",
         "category_locked": "INTEGER NOT NULL DEFAULT 0",
-        # source_id of the bank-sync transaction this (CSV) row stands in for
-        "matched_source_id": "TEXT",
     },
 }
 
@@ -454,25 +452,8 @@ def _migrate(connection):
                 ON DELETE CASCADE
         );
 
-        CREATE TABLE IF NOT EXISTS simplefin_account (
-            sf_id TEXT PRIMARY KEY,
-
-            org TEXT,
-            name TEXT NOT NULL,
-
-            -- pending: not imported until the user chooses
-            -- linked:  imported into account_id
-            -- ignored: never imported
-            status TEXT NOT NULL DEFAULT 'pending',
-            account_id INTEGER,
-
-            balance REAL,
-            last_seen TEXT,
-
-            FOREIGN KEY (account_id)
-                REFERENCES account(id)
-                ON DELETE SET NULL
-        );
+        -- Left over from the removed SimpleFIN bank sync.
+        DROP TABLE IF EXISTS simplefin_account;
 
         CREATE TABLE IF NOT EXISTS budget (
             category_id INTEGER PRIMARY KEY,

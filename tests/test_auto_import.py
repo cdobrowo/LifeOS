@@ -1,13 +1,7 @@
-import base64
-import io
-import json
-from datetime import datetime, timedelta, timezone
-
 import pytest
 from conftest import ADVIA_CSV, CAPITAL_ONE_CSV
 
-from database import finance
-from imports import folder_watch, simplefin
+from imports import folder_watch
 from imports.engine import ImportEngine
 
 
@@ -51,158 +45,59 @@ def test_missing_folder_is_harmless(db, tmp_path):
 
 
 # ============================================================
-# SimpleFIN
+# Weekly reminder
 # ============================================================
 
-class FakeResponse(io.BytesIO):
-    def __enter__(self):
-        return self
+def test_reminder_lists_due_statements(db, write_csv):
+    import reminders
 
-    def __exit__(self, *args):
-        return False
+    # Nothing imported yet: both supported statements are due.
+    text = reminders.reminder_text(reminders.due_items())
+    assert "Advia and Capital One statements are due" in text
 
-
-def ts(day):
-    return int(datetime.fromisoformat(day).replace(tzinfo=timezone.utc).timestamp())
-
-
-def document(transactions, balance="-300.00", account_id="ACT-1", name="Quicksilver (9999)"):
-    return {
-        "errors": [],
-        "accounts": [
-            {
-                "org": {"name": "Capital One", "domain": "capitalone.com"},
-                "id": account_id,
-                "name": name,
-                "currency": "USD",
-                "balance": balance,
-                "balance-date": ts("2026-07-31"),
-                "transactions": transactions,
-            }
-        ],
-    }
-
-
-def txn(txn_id, day, amount, description, pending=False):
-    return {"id": txn_id, "posted": ts(day), "amount": amount, "description": description, "pending": pending}
-
-
-def test_claim_token_posts_to_decoded_url():
-    seen = {}
-
-    def opener(request):
-        seen["url"], seen["method"] = request.full_url, request.get_method()
-        return FakeResponse(b"https://user:secret@bridge.example/simplefin")
-
-    token = base64.b64encode(b"https://bridge.example/claim/abc").decode()
-    assert simplefin.claim_access_url(token, opener=opener) == "https://user:secret@bridge.example/simplefin"
-    assert seen == {"url": "https://bridge.example/claim/abc", "method": "POST"}
-
-
-def test_bad_tokens_are_rejected():
-    with pytest.raises(simplefin.SimpleFINError):
-        simplefin.claim_access_url("not base64 at all!", opener=None)
-
-    with pytest.raises(simplefin.SimpleFINError):
-        simplefin.claim_access_url(base64.b64encode(b"http://insecure.example").decode(), opener=None)
-
-
-def test_fetch_sends_basic_auth_without_credentials_in_url():
-    seen = {}
-
-    def opener(request):
-        seen["url"] = request.full_url
-        seen["auth"] = request.get_header("Authorization")
-        return FakeResponse(json.dumps({"accounts": []}).encode())
-
-    simplefin.fetch_accounts("https://user:secret@bridge.example/simplefin", opener=opener)
-
-    assert seen["url"] == "https://bridge.example/simplefin/accounts"
-    assert base64.b64decode(seen["auth"].split()[1]) == b"user:secret"
-
-
-def test_new_accounts_wait_for_a_decision(db):
-    doc = document([txn("T1", "2026-07-20", "-12.00", "COFFEE")])
-    result = simplefin.sync("https://x:y@bridge.example/s", fetch=lambda url, start: doc)
-
-    assert result.new_accounts == ["Quicksilver (9999)"]
-    assert result.imported == 0
-    assert finance.get_transaction_count() == 0
-
-
-def test_linked_account_imports_and_dedupes_against_csv(db, write_csv):
-    # The card was already imported by CSV...
     ImportEngine(db).process_file(write_csv("card.csv", CAPITAL_ONE_CSV))
-    before = finance.get_transaction_count()
+    text = reminders.reminder_text(reminders.due_items())
+    assert text.startswith("Your Advia statement is due")
 
-    doc = document([
-        # same Kroger purchase as the CSV, posted a day later
-        txn("T1", "2026-07-11", "-62.10", "KROGER 455"),
-        # genuinely new purchase
-        txn("T2", "2026-08-01", "-9.99", "SPOTIFY"),
-        txn("T3", "2026-08-02", "-5.00", "PENDING THING", pending=True),
-    ])
-    fetch = lambda url, start: doc
-    simplefin.sync("https://x:y@bridge.example/s", fetch=fetch)
-
-    accounts = simplefin.get_simplefin_accounts()
-    existing = [dict(a, account_mask="9999") for a in finance.get_accounts()]
-    suggestion = simplefin.suggest_link(accounts[0], existing)
-    assert suggestion == existing[0]["id"]
-
-    simplefin.set_link(accounts[0]["sf_id"], suggestion)
-    first = simplefin.sync("https://x:y@bridge.example/s", fetch=fetch)
-    second = simplefin.sync("https://x:y@bridge.example/s", fetch=fetch)
-
-    assert first.imported == 1  # only Spotify
-    assert second.imported == 0
-    assert finance.get_transaction_count() == before + 1
-
-    # A later CSV covering the same days must not duplicate Spotify either.
-    later = CAPITAL_ONE_CSV.strip() + "\n2026-08-01,2026-08-02,9999,SPOTIFY USA,Entertainment,9.99,\n"
-    ImportEngine(db).process_file(write_csv("card-aug.csv", later))
-    assert finance.get_transaction_count() == before + 1
+    ImportEngine(db).process_file(write_csv("bank.csv", ADVIA_CSV))
+    assert reminders.reminder_text(reminders.due_items()) == ""
 
 
-def test_new_account_choice_creates_account_with_balance(db):
-    doc = document([txn("T1", "2026-07-20", "-12.00", "COFFEE")], balance="-300.00")
-    fetch = lambda url, start: doc
-    simplefin.sync("https://x:y@bridge.example/s", fetch=fetch)
+def test_reminder_task_command_is_built_safely(monkeypatch):
+    import reminders
 
-    simplefin.set_link("ACT-1", "new")
-    simplefin.sync("https://x:y@bridge.example/s", fetch=fetch)
+    commands = []
+    monkeypatch.setattr(reminders, "_powershell", lambda command: commands.append(command) or type("R", (), {"returncode": 0, "stderr": ""})())
+    monkeypatch.setattr(reminders, "set_setting", lambda key, value: None)
 
-    account = finance.get_accounts()[0]
-    assert account["account_type"] == "Credit Card"
-    assert finance.get_financial_overview()["liabilities"] == 300.00
+    reminders.install("Sunday", "18:00")
 
+    assert "-DaysOfWeek Sunday" in commands[0]
+    assert "-At '18:00'" in commands[0]
+    assert "-StartWhenAvailable" in commands[0]
+    assert reminders._quote("it's") == "'it''s'"
 
-def test_ignored_accounts_are_never_imported(db):
-    doc = document([txn("T1", "2026-07-20", "-12.00", "COFFEE")])
-    fetch = lambda url, start: doc
-    simplefin.sync("https://x:y@bridge.example/s", fetch=fetch)
-    simplefin.set_link("ACT-1", "ignore")
-    simplefin.sync("https://x:y@bridge.example/s", fetch=fetch)
-
-    assert finance.get_transaction_count() == 0
+    with pytest.raises(ValueError):
+        reminders.install("Someday", "18:00")
 
 
-def test_sync_window_and_throttle(db):
-    starts = []
-    fetch = lambda url, start: starts.append(start) or {"accounts": []}
+# ============================================================
+# Assisted download
+# ============================================================
 
-    assert simplefin.sync_due()
-    simplefin.sync("https://x:y@bridge.example/s", fetch=fetch)
-    simplefin.sync("https://x:y@bridge.example/s", fetch=fetch)
+def test_download_starts_a_week_before_newest_transaction(db, write_csv):
+    from datetime import date, timedelta
 
-    today = datetime.now().date()
-    assert starts[0] == today - timedelta(days=simplefin.FIRST_SYNC_DAYS)
-    assert starts[1] == today - timedelta(days=simplefin.OVERLAP_DAYS)
-    assert not simplefin.sync_due()
+    from imports import assisted
+
+    assert assisted.since_date("capital_one") == date.today() - timedelta(days=365)
+
+    ImportEngine(db).process_file(write_csv("card.csv", CAPITAL_ONE_CSV))
+    assert assisted.since_date("capital_one") == date(2026, 7, 21)
+    assert "Jul 21, 2026" in assisted.instructions_for(assisted.BANKS[0])
 
 
-def test_account_type_guesses():
-    assert simplefin.guess_account_type("Quicksilver", -10) == "Credit Card"
-    assert simplefin.guess_account_type("Share Savings", 100) == "Savings"
-    assert simplefin.guess_account_type("Roth IRA", 100) == "Roth IRA"
-    assert simplefin.guess_account_type("Everyday Checking", 100) == "Checking"
+def test_downloaded_file_names_are_safe():
+    from imports import assisted
+
+    assert assisted.safe_filename("advia", "../../evil name?.csv", "20260101") == "advia-20260101-.._.._evil_name_.csv"
