@@ -47,7 +47,7 @@ class FinancePage(PaperPage):
         self.content.addWidget(head)
 
         # ---- cash flow ------------------------------------------------------
-        cash = SketchCard("Money in vs. money out", "the last 12 months; transfers between your accounts are left out", seed="overview-flow")
+        cash = SketchCard("Money in vs. money out", "the last 12 months; transfers between your accounts are left out. Click a month to open it.", seed="overview-flow")
 
         if flow:
             cash.add(ColumnChart(
@@ -58,6 +58,8 @@ class FinancePage(PaperPage):
                     ("invested", [r["invested"] for r in flow], theme.BLUE_INK),
                 ],
                 seed="overview-flow",
+                on_click=lambda index, months=[r["month"] for r in flow]: self.navigate("spending", period=months[index]),
+                click_hint="Click to see this month's spending",
             ))
 
             months = [r for r in flow if r["income"] > 0]

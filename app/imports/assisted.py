@@ -87,7 +87,3 @@ def instructions_for(bank: Bank) -> str:
     since = since_date(bank.institution)
     return bank.instructions.format(since=f"{since:%b} {since.day}, {since.year}")
 
-
-def safe_filename(bank_key: str, suggested: str, stamp: str) -> str:
-    name = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in (suggested or "download.csv"))
-    return f"{bank_key}-{stamp}-{name}"

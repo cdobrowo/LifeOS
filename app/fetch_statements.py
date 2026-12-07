@@ -5,7 +5,7 @@ weekly reminder).
 Opens Google Chrome (Edge if Chrome is missing) with LifeOS's own profile, visits each
 bank in turn and shows a LifeOS guide bar at the top of the page. You
 log in and click Download / Export -> CSV; every CSV the browser
-downloads is saved straight into LifeOS's private imports/incoming folder,
+downloads is saved, under its real name, into LifeOS's imports/incoming folder,
 and LifeOS imports it when this window closes.
 
     python app/fetch_statements.py                 all banks
@@ -15,7 +15,6 @@ and LifeOS imports it when this window closes.
 import json
 import sys
 import traceback
-from datetime import datetime
 
 from database.database import PROJECT_ROOT, initialize_database
 from imports import assisted
@@ -23,6 +22,7 @@ from imports.detectors import detect_importer
 
 
 INCOMING = PROJECT_ROOT / "imports" / "incoming"
+ERRORS = PROJECT_ROOT / "imports" / "errors"
 LOG = PROJECT_ROOT / "imports" / "last-download.log"
 WAIT_PER_BANK_SECONDS = 20 * 60
 
@@ -80,7 +80,6 @@ class Session:
         self.banks = banks
         self.index = 0
         self.action = None
-        self.pending_downloads = []
         self.saved = []  # (bank name, file name, recognised?)
         self.notice = ""
         self.closed = False
@@ -104,34 +103,47 @@ class Session:
         self.action = what
 
     # ---- downloads -----------------------------------------------------
+    #
+    # Chrome saves downloads itself, under their real names, straight into
+    # imports/incoming (so "Show in folder" works). New files are picked up
+    # by looking at that folder.
 
-    def queue(self, download):
-        self.pending_downloads.append(download)
+    def remember_existing_files(self):
+        self.known = {path.name for path in INCOMING.iterdir()}
+        self.sizes = {}
 
-    def save_pending(self):
-        while self.pending_downloads:
-            download = self.pending_downloads.pop(0)
-            bank = self.banks[self.index]
-            name = download.suggested_filename or "download.csv"
-
-            if not name.lower().endswith(".csv"):
-                self.notice = f"That download ({name}) isn't a CSV: choose CSV as the format and try again."
-                download.cancel()
+    def check_folder(self):
+        for path in sorted(INCOMING.iterdir()):
+            if path.name in self.known or not path.is_file():
                 continue
 
-            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-            target = INCOMING / assisted.safe_filename(bank.key, name, stamp)
-            download.save_as(target)
+            # Still downloading.
+            if path.suffix.lower() in (".crdownload", ".tmp", ".partial"):
+                continue
+
+            size = path.stat().st_size
+
+            if self.sizes.get(path.name) != size:
+                self.sizes[path.name] = size
+                continue
+
+            self.known.add(path.name)
+            bank = self.banks[self.index]
+
+            if path.suffix.lower() != ".csv":
+                path.replace(ERRORS / path.name)
+                self.notice = f"That download ({path.name}) isn't a CSV: choose CSV as the format and try again."
+                continue
 
             try:
-                importer = detect_importer(target)
+                importer = detect_importer(path)
                 recognised = True
-                self.notice = f"Saved {name} ({importer.display_name})."
+                self.notice = f"Saved {path.name} ({importer.display_name})."
             except Exception:
                 recognised = False
-                self.notice = f"Saved {name}, but LifeOS doesn't recognise its columns. It will be listed on the Imports page."
+                self.notice = f"Saved {path.name}, but LifeOS doesn't recognise its columns. It will be listed on the Imports page."
 
-            self.saved.append((bank.name, target.name, recognised))
+            self.saved.append((bank.name, path.name, recognised))
 
 
 def launch(playwright, user_data_dir, headless=False):
@@ -162,6 +174,7 @@ def run(bank_keys=None, headless=False, banks=None, on_ready=None):
 
     initialize_database()
     INCOMING.mkdir(parents=True, exist_ok=True)
+    ERRORS.mkdir(parents=True, exist_ok=True)
 
     banks = banks or [b for b in assisted.BANKS if not bank_keys or b.key in bank_keys]
     session = Session(banks)
@@ -174,14 +187,15 @@ def run(bank_keys=None, headless=False, banks=None, on_ready=None):
         context.expose_binding("lifeosAction", session.act)
         context.add_init_script(BANNER_SCRIPT)
 
-        def watch(page):
-            page.on("download", session.queue)
-
-        for page in context.pages:
-            watch(page)
-
-        context.on("page", watch)
         page = context.pages[0] if context.pages else context.new_page()
+
+        # Let Chrome itself save downloads, with their real names, into the
+        # inbox (instead of Playwright's hidden temporary files).
+        context.new_cdp_session(page).send(
+            "Browser.setDownloadBehavior",
+            {"behavior": "allow", "downloadPath": str(INCOMING), "eventsEnabled": False},
+        )
+        session.remember_existing_files()
 
         for index, bank in enumerate(banks):
             session.index, session.action, session.notice = index, None, ""
@@ -208,10 +222,10 @@ def run(bank_keys=None, headless=False, banks=None, on_ready=None):
                     if session.closed:
                         break
 
-                session.save_pending()
+                session.check_folder()
                 waited += 0.4
 
-            session.save_pending()
+            session.check_folder()
 
             if session.closed:
                 break

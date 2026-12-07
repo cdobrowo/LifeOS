@@ -27,7 +27,7 @@ class PaperPage(QWidget):
 
         # Set by the main window: jump to another page / tell the
         # window that data changed (to update sidebar badges).
-        self.navigate = lambda key: None
+        self.navigate = lambda key, **options: None
         self.data_changed = lambda: None
 
         outer = QVBoxLayout(self)
@@ -83,6 +83,15 @@ class PaperPage(QWidget):
 
     def clear_content(self):
         _clear_layout(self.content)
+
+    def scroll_to(self, widget):
+        """Scroll so the widget's top is near the top of the page."""
+
+        top = widget.mapTo(self.scroll.widget(), widget.rect().topLeft()).y()
+        self.scroll.verticalScrollBar().setValue(max(0, top - 20))
+
+    def scroll_to_top(self):
+        self.scroll.verticalScrollBar().setValue(0)
 
     # --------------------------------------------------------
     # Painting

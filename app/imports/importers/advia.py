@@ -48,7 +48,12 @@ class AdviaImporter:
             account = mask(row.get("Account Number", ""))
             amount = parse_amount(row.get("Credit")) - parse_amount(row.get("Debit"))
             description = row.get("Description", "")
-            name = f"Advia checking {account}".strip()
+            # Advia numbers end in a share suffix such as "S0002". The file
+            # doesn't say whether it's checking or savings, so the account is
+            # named by its suffix; set the type on the Overview page.
+            number_text = row.get("Account Number", "").strip()
+            suffix = number_text[-5:] if len(number_text) >= 5 and number_text[-5].isalpha() else account
+            name = f"Advia {suffix}".strip()
 
             result.transactions.append(
                 NormalizedTransaction(

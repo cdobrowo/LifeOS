@@ -481,7 +481,7 @@ def get_transactions(start=None, end=None, search="", category_id=None, uncatego
         f"""
         SELECT
             t.id, t.transaction_date, t.amount, t.description, t.merchant,
-            t.is_transfer, t.category_id, t.category_locked,
+            t.is_transfer, t.category_id, t.category_locked, t.necessity,
             c.name AS category,
             a.name AS account
         FROM financial_transaction t
@@ -1118,3 +1118,209 @@ def get_investment_cost_basis():
 
     finally:
         connection.close()
+
+
+# ============================================================
+# NEEDS VS WANTS (Flashcards)
+# ============================================================
+
+NECESSITY_LABELS = {"need": "Necessary", "want": "Unnecessary"}
+
+
+def get_unsorted_spending(exclude_ids=(), limit=1):
+    """
+    Purchases not yet marked necessary / unnecessary, newest first, with
+    how many other unsorted purchases share the same merchant.
+    """
+
+    exclude_ids = list(exclude_ids)
+    # "NOT IN (NULL)" would match nothing, so leave the clause out when empty.
+    skip = f"AND t.id NOT IN ({','.join('?' * len(exclude_ids))})" if exclude_ids else ""
+
+    return _rows(
+        f"""
+        SELECT
+            t.id, t.transaction_date, t.amount, t.description,
+            COALESCE(t.merchant, t.description) AS merchant,
+            COALESCE(c.name, 'Uncategorized') AS category,
+            a.name AS account,
+            (
+                SELECT COUNT(*) FROM financial_transaction o
+                LEFT JOIN transaction_category oc ON oc.id = o.category_id
+                WHERE COALESCE(o.merchant, o.description) = COALESCE(t.merchant, t.description)
+                  AND o.necessity IS NULL AND o.id <> t.id
+                  AND o.is_transfer = 0
+                  AND COALESCE(oc.name, '') NOT IN ('Income', 'Savings & Investing')
+            ) AS same_merchant
+        FROM financial_transaction t
+        JOIN account a ON a.id = t.account_id
+        LEFT JOIN transaction_category c ON c.id = t.category_id
+        WHERE {_SPENDING} AND t.amount < 0 AND t.necessity IS NULL
+          {skip}
+        ORDER BY t.transaction_date DESC, t.id DESC
+        LIMIT ?
+        """,
+        exclude_ids + [limit],
+    )
+
+
+def count_unsorted_spending():
+    return _value(
+        f"""
+        SELECT COUNT(*) FROM financial_transaction t
+        LEFT JOIN transaction_category c ON c.id = t.category_id
+        WHERE {_SPENDING} AND t.amount < 0 AND t.necessity IS NULL
+        """
+    ) or 0
+
+
+def count_sorted_spending():
+    return _value(
+        f"""
+        SELECT COUNT(*) FROM financial_transaction t
+        LEFT JOIN transaction_category c ON c.id = t.category_id
+        WHERE {_SPENDING} AND t.amount < 0 AND t.necessity IS NOT NULL
+        """
+    ) or 0
+
+
+def set_necessity(transaction_ids, necessity, whole_merchant=None):
+    """
+    Mark transactions as 'need' or 'want' (None clears it).
+
+    whole_merchant: also mark every other unsorted purchase from that
+    merchant, and remember the choice for future imports.
+
+    Returns an undo record for undo_necessity().
+    """
+
+    connection = get_connection()
+
+    try:
+        ids = list(transaction_ids)
+
+        if whole_merchant:
+            ids += [
+                row["id"]
+                for row in connection.execute(
+                    f"""
+                    SELECT t.id FROM financial_transaction t
+                    LEFT JOIN transaction_category c ON c.id = t.category_id
+                    WHERE COALESCE(t.merchant, t.description) = ?
+                      AND t.necessity IS NULL AND {_SPENDING}
+                    """,
+                    (whole_merchant,),
+                )
+                if row["id"] not in ids
+            ]
+
+        previous = [
+            (row["id"], row["necessity"])
+            for row in connection.execute(
+                f"SELECT id, necessity FROM financial_transaction WHERE id IN ({','.join('?' * len(ids)) or 'NULL'})",
+                ids,
+            )
+        ]
+
+        connection.executemany(
+            "UPDATE financial_transaction SET necessity = ? WHERE id = ?",
+            [(necessity, tid) for tid in ids],
+        )
+
+        rule_before = None
+
+        if whole_merchant:
+            row = connection.execute(
+                "SELECT necessity FROM necessity_rule WHERE merchant = ?", (whole_merchant,)
+            ).fetchone()
+            rule_before = row["necessity"] if row else None
+
+            connection.execute(
+                """
+                INSERT INTO necessity_rule (merchant, necessity) VALUES (?, ?)
+                ON CONFLICT(merchant) DO UPDATE SET necessity = excluded.necessity
+                """,
+                (whole_merchant, necessity),
+            )
+
+        connection.commit()
+
+        return {
+            "previous": previous,
+            "merchant": whole_merchant,
+            "rule_before": rule_before,
+            "necessity": necessity,
+            "count": len(ids),
+        }
+
+    finally:
+        connection.close()
+
+
+def undo_necessity(record):
+    """Put transactions (and the merchant rule) back exactly as they were."""
+
+    connection = get_connection()
+
+    try:
+        connection.executemany(
+            "UPDATE financial_transaction SET necessity = ? WHERE id = ?",
+            [(value, tid) for tid, value in record["previous"]],
+        )
+
+        if record.get("merchant"):
+            if record.get("rule_before"):
+                connection.execute(
+                    "UPDATE necessity_rule SET necessity = ? WHERE merchant = ?",
+                    (record["rule_before"], record["merchant"]),
+                )
+            else:
+                connection.execute("DELETE FROM necessity_rule WHERE merchant = ?", (record["merchant"],))
+
+        connection.commit()
+
+    finally:
+        connection.close()
+
+
+def get_necessity_summary(start=None, end=None):
+    """Spending split into need / want / not sorted for a period."""
+
+    rows = _rows(
+        f"""
+        SELECT COALESCE(t.necessity, 'unsorted') AS kind, SUM(-t.amount) AS spending
+        FROM financial_transaction t
+        LEFT JOIN transaction_category c ON c.id = t.category_id
+        WHERE {_SPENDING}
+          AND t.transaction_date >= COALESCE(?, '0000')
+          AND t.transaction_date < COALESCE(?, '9999')
+        GROUP BY kind
+        """,
+        (start, end),
+    )
+
+    summary = {"need": 0.0, "want": 0.0, "unsorted": 0.0}
+
+    for row in rows:
+        summary[row["kind"]] = row["spending"] or 0.0
+
+    return summary
+
+
+def get_top_wants(start=None, end=None, limit=6):
+    return _rows(
+        f"""
+        SELECT COALESCE(t.merchant, t.description) AS merchant,
+               COUNT(*) AS visits, SUM(-t.amount) AS spending
+        FROM financial_transaction t
+        LEFT JOIN transaction_category c ON c.id = t.category_id
+        WHERE {_SPENDING} AND t.necessity = 'want'
+          AND t.transaction_date >= COALESCE(?, '0000')
+          AND t.transaction_date < COALESCE(?, '9999')
+        GROUP BY COALESCE(t.merchant, t.description)
+        HAVING spending > 0
+        ORDER BY spending DESC
+        LIMIT ?
+        """,
+        (start, end, limit),
+    )

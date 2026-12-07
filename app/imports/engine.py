@@ -331,6 +331,11 @@ class ImportEngine:
             for row in connection.execute("SELECT id, name FROM transaction_category")
         }
 
+        necessity_rules = {
+            row["merchant"]: row["necessity"]
+            for row in connection.execute("SELECT merchant, necessity FROM necessity_rule")
+        }
+
         accounts = {}
         imported = skipped = 0
 
@@ -356,9 +361,9 @@ class ImportEngine:
                 INSERT OR IGNORE INTO financial_transaction (
                     account_id, transaction_date, amount, transaction_type,
                     category_id, description, merchant, original_category,
-                    is_transfer, source_id, import_id
+                    is_transfer, source_id, import_id, necessity
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     account_id,
@@ -372,6 +377,7 @@ class ImportEngine:
                     int(transfer),
                     txn.source_id,
                     import_id,
+                    None if transfer else necessity_rules.get(normalize_merchant(txn.description)),
                 ),
             )
 

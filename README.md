@@ -60,7 +60,7 @@ Banks don't offer a free way for personal software to fetch transactions directl
 **Assisted download (Download statements button).** LifeOS opens your banks one after another in its own Google Chrome window (Edge if Chrome isn't installed), with a yellow LifeOS bar on each page that says what to download and from which date.
 
 * You log in yourself, including any two-factor code. Your password goes into the bank's own page and LifeOS never sees or stores it.
-* Every CSV you download in that window is saved straight into LifeOS and imported when you close the browser.
+* Every CSV you download in that window is saved under its real name in `imports/incoming/`, so Chrome's "Show in folder" works. It is imported when you close the browser and then filed in `imports/processed/`.
 * The browser keeps its own profile, so logins and "remember this device" persist between weeks. The profile lives in `%LOCALAPPDATA%\LifeOS\bank-browser-chrome`, outside the project and away from git, and is separate from your everyday browser.
 * Start it from **Imports**, from **Today**, or by clicking the weekly reminder.
 * Banks change their websites and sometimes resist automated browsers. If a bank misbehaves in that window, download in your normal browser instead: the Downloads folder watch below picks the file up.
@@ -180,6 +180,8 @@ The handwriting font is chosen from what is installed: **Ink Free** or **Segoe P
 * Automatic import from the Downloads folder
 * Weekly Windows reminder when a statement is due
 * Assisted statement download in a LifeOS browser window
+* Flashcards: sort every purchase into necessary or unnecessary, with undo
+* Clickable charts: a month on Overview opens its spending; a category bar lists its transactions
 
 ### Next
 

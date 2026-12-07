@@ -96,8 +96,3 @@ def test_download_starts_a_week_before_newest_transaction(db, write_csv):
     assert assisted.since_date("capital_one") == date(2026, 7, 21)
     assert "Jul 21, 2026" in assisted.instructions_for(assisted.BANKS[0])
 
-
-def test_downloaded_file_names_are_safe():
-    from imports import assisted
-
-    assert assisted.safe_filename("advia", "../../evil name?.csv", "20260101") == "advia-20260101-.._.._evil_name_.csv"

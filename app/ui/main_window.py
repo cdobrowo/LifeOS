@@ -22,6 +22,7 @@ from ui.sidebar import Sidebar
 from modules.dashboard.view import DashboardPage
 from modules.finance.view import FinancePage
 from modules.finance.spending import SpendingPage
+from modules.finance.flashcards import FlashcardsPage
 from modules.finance.budget import BudgetPage
 from modules.finance.goals import PlannerPage
 from modules.imports.view import ImportsPage
@@ -37,6 +38,7 @@ NAVIGATION = [
     ("money", [
         ("finance", "Overview", FinancePage),
         ("spending", "Spending", SpendingPage),
+        ("flashcards", "Flashcards", FlashcardsPage),
         ("budget", "Budget", BudgetPage),
         ("planner", "Plan & Goals", PlannerPage),
         ("imports", "Imports", ImportsPage),
@@ -196,8 +198,14 @@ class LifeOSWindow(QMainWindow):
         if self.toast.isVisible():
             self._place_toast()
 
-    def navigate(self, key):
+    def navigate(self, key, **options):
+        """Open a page. Options (e.g. period=..., category=...) go to the page's open_with()."""
+
         page = self.page_by_key[key]
+
+        if options and hasattr(page, "open_with"):
+            page.open_with(**options)
+
         page.refresh()
         self.pages.setCurrentWidget(page)
         self.sidebar.set_active(key)

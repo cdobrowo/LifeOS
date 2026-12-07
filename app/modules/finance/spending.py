@@ -1,4 +1,4 @@
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -28,6 +28,18 @@ class SpendingPage(PaperPage):
         self.period = None
         self.search_text = ""
         self.only_uncategorized = False
+        self.category = None        # (id, name) when a category bar was clicked
+
+    def open_with(self, period=None, category=None):
+        """Called when another page sends you here, e.g. by clicking a month."""
+
+        if period:
+            self.period = period
+
+        self.category = category
+        self.search_text = ""
+        self.only_uncategorized = False
+        QTimer.singleShot(60, self.scroll_to_top)
 
     # ------------------------------------------------------------------
 
@@ -83,8 +95,8 @@ class SpendingPage(PaperPage):
         total = sum(c["spending"] for c in categories)
         card = SketchCard(
             f"By category: {theme.money(total)}",
-            "red dashed line = your monthly budget" if month_count == 1 else
-            "totals for the whole period",
+            ("red dashed line = your monthly budget" if month_count == 1 else "totals for the whole period")
+            + ". Click a bar to list its transactions.",
             seed="spend-categories",
         )
 
@@ -99,11 +111,16 @@ class SpendingPage(PaperPage):
                     for c in categories
                 ],
                 seed=f"spend-{self.period}",
+                on_click=lambda index: self._pick_category(categories[index]["category"]),
+                click_hint="Click to list just these transactions",
             ))
         else:
             card.add(empty_state("No spending in this period."))
 
         self.content.addWidget(card)
+
+        # ---- needs vs wants ---------------------------------------------------
+        self.content.addWidget(self._needs_card(start, end))
 
         # ---- merchants + recurring -------------------------------------------
         merchants = finance.get_top_merchants(start, end, 10)
@@ -140,12 +157,81 @@ class SpendingPage(PaperPage):
         self.period = value
         self.refresh()
 
+    def _pick_category(self, name):
+        match = [c for c in finance.get_categories() if c["name"] == name]
+        self.category = (match[0]["id"], name) if match else None
+        self.search_text = ""
+        self.only_uncategorized = name == "Uncategorized"
+
+        if name == "Uncategorized":
+            self.category = None
+
+        self._scroll_to_table = True
+        self.refresh()
+
+    def _clear_category(self):
+        self.category = None
+        self.refresh()
+
+    def refresh(self):
+        super().refresh()
+
+        if getattr(self, "_scroll_to_table", False) and getattr(self, "table_card", None):
+            self._scroll_to_table = False
+            card = self.table_card
+            QTimer.singleShot(60, lambda: self.scroll_to(card))
+
+    def _needs_card(self, start, end):
+        split = finance.get_necessity_summary(start, end)
+        total = sum(split.values())
+        card = SketchCard("Needs vs. wants", "what you marked necessary or unnecessary in Flashcards", style="outline", seed="spend-needs")
+
+        if not total:
+            card.add(empty_state("No spending in this period."))
+            return card
+
+        bars = [
+            {"label": "Necessary", "value": split["need"], "color": theme.BLUE_INK},
+            {"label": "Unnecessary", "value": split["want"], "color": theme.RED_INK},
+        ]
+
+        if split["unsorted"]:
+            bars.append({"label": "Not sorted yet", "value": split["unsorted"], "color": theme.PENCIL})
+
+        card.add(HBarChart(bars, seed=f"needs-{self.period}"))
+
+        sorted_total = split["need"] + split["want"]
+
+        if sorted_total:
+            share = split["want"] / sorted_total
+            wants = finance.get_top_wants(start, end, 4)
+            text = f"{share:.0%} of what you've sorted was unnecessary."
+
+            if wants:
+                text += " Biggest: " + ", ".join(f"{w['merchant']} {theme.money(w['spending'])}" for w in wants) + "."
+
+            card.add(label(text, "insight", wrap=True))
+
+        if split["unsorted"]:
+            go = SketchButton("Sort them in Flashcards", primary=True)
+            go.clicked.connect(lambda: self.navigate("flashcards"))
+            card.add_layout(row(go, None))
+
+        return card
+
     # ------------------------------------------------------------------
     # Transactions table + re-categorizing
     # ------------------------------------------------------------------
 
     def _transactions_card(self, start, end):
-        card = SketchCard("Transactions", "select rows, pick a category, then Apply", seed="spend-table")
+        card = SketchCard("Transactions", "select rows, pick a category or need / want, then Apply", seed="spend-table")
+        self.table_card = card
+
+        if self.category:
+            clear = SketchButton(f"Showing only {self.category[1]}  ✕")
+            clear.setToolTip("Show every category again")
+            clear.clicked.connect(self._clear_category)
+            card.add_layout(row(clear, None))
 
         search = QLineEdit(self.search_text)
         search.setPlaceholderText("search descriptions…")
@@ -163,12 +249,13 @@ class SpendingPage(PaperPage):
             None if self.only_uncategorized else start,
             None if self.only_uncategorized else end,
             search=self.search_text,
+            category_id=self.category[0] if self.category else None,
             uncategorized=self.only_uncategorized,
             limit=1500,
         )
 
-        table = QTableWidget(len(rows), 5)
-        table.setHorizontalHeaderLabels(["Date", "Description", "Category", "Account", "Amount"])
+        table = QTableWidget(len(rows), 6)
+        table.setHorizontalHeaderLabels(["Date", "Description", "Category", "Need?", "Account", "Amount"])
         table.verticalHeader().setVisible(False)
         table.setAlternatingRowColors(True)
         table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -178,12 +265,13 @@ class SpendingPage(PaperPage):
         header = table.horizontalHeader()
         header.setSectionResizeMode(1, QHeaderView.Stretch)
 
-        for column in (0, 2, 3, 4):
+        for column in (0, 2, 3, 4, 5):
             header.setSectionResizeMode(column, QHeaderView.ResizeToContents)
 
         for index, txn in enumerate(rows):
             category = TRANSFER if txn["is_transfer"] else (txn["category"] or "?")
-            cells = [txn["transaction_date"], txn["description"], category, txn["account"], theme.money(txn["amount"], cents=True)]
+            need = finance.NECESSITY_LABELS.get(txn["necessity"], "")
+            cells = [txn["transaction_date"], txn["description"], category, need, txn["account"], theme.money(txn["amount"], cents=True)]
 
             for column, value in enumerate(cells):
                 item = QTableWidgetItem(value)
@@ -198,7 +286,10 @@ class SpendingPage(PaperPage):
                 if column == 2 and category == "?":
                     item.setForeground(theme.RED_INK)
 
-                if column == 4:
+                if column == 3:
+                    item.setForeground(theme.RED_INK if txn["necessity"] == "want" else theme.BLUE_INK)
+
+                if column == 5:
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                     item.setForeground(theme.GREEN_INK if txn["amount"] > 0 else theme.INK)
 
@@ -227,7 +318,25 @@ class SpendingPage(PaperPage):
         apply.clicked.connect(lambda: self._apply(table, choice, remember))
 
         card.add_layout(row(label("Set selected to:", "handText"), choice, remember, apply, None))
+
+        need = SketchButton("Necessary")
+        need.clicked.connect(lambda: self._mark(table, "need"))
+        want = SketchButton("Unnecessary")
+        want.clicked.connect(lambda: self._mark(table, "want"))
+        unsure = SketchButton("Clear")
+        unsure.clicked.connect(lambda: self._mark(table, None))
+        card.add_layout(row(label("Mark selected as:", "handText"), need, want, unsure, None))
         return card
+
+    def _mark(self, table, necessity):
+        rows = sorted({index.row() for index in table.selectedIndexes()})
+
+        if not rows:
+            QMessageBox.information(self, "LifeOS", "Select one or more transactions first.")
+            return
+
+        finance.set_necessity([table.item(r, 0).data(Qt.UserRole) for r in rows], necessity)
+        self.refresh()
 
     def _search(self, text):
         self.search_text = text.strip()

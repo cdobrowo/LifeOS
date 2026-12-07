@@ -415,6 +415,8 @@ _ADDED_COLUMNS = {
         "source_id": "TEXT",
         "import_id": "INTEGER",
         "category_locked": "INTEGER NOT NULL DEFAULT 0",
+        # 'need' or 'want', set on the Flashcards page; NULL = not sorted yet
+        "necessity": "TEXT",
     },
 }
 
@@ -454,6 +456,13 @@ def _migrate(connection):
 
         -- Left over from the removed SimpleFIN bank sync.
         DROP TABLE IF EXISTS simplefin_account;
+
+        -- "Every purchase from this merchant is a need / a want",
+        -- applied to future imports too.
+        CREATE TABLE IF NOT EXISTS necessity_rule (
+            merchant TEXT PRIMARY KEY,
+            necessity TEXT NOT NULL CHECK (necessity IN ('need', 'want'))
+        );
 
         CREATE TABLE IF NOT EXISTS budget (
             category_id INTEGER PRIMARY KEY,

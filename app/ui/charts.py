@@ -4,7 +4,7 @@ grouped columns for monthly cash flow and lines for trends/forecasts.
 """
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QPainter, QPainterPath
+from PySide6.QtGui import QColor, QPainter, QPainterPath
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from ui import theme
@@ -41,15 +41,65 @@ def _short_money(value: float) -> str:
 
 
 class _Chart(QWidget):
-    def __init__(self, seed: str):
+    """
+    Base for the charts. Give on_click a function and the chart becomes
+    clickable: it receives the index of the bar (or month) under the mouse,
+    which is highlighted while hovered.
+    """
+
+    def __init__(self, seed: str, on_click=None, click_hint: str = ""):
         super().__init__()
         self.seed = seed
+        self.on_click = on_click
+        self.click_hint = click_hint
+        self.hovered = None
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setMouseTracking(bool(on_click))
 
     def _begin(self):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         return painter, seeded("chart", self.seed, self.width(), self.height())
+
+    # ---- clicking ------------------------------------------------------
+
+    def index_at(self, point) -> int | None:
+        return None
+
+    def mouseMoveEvent(self, event):
+        if not self.on_click:
+            return
+
+        index = self.index_at(event.position())
+
+        if index != self.hovered:
+            self.hovered = index
+            self.setCursor(Qt.PointingHandCursor if index is not None else Qt.ArrowCursor)
+            self.setToolTip(self.click_hint if index is not None else "")
+            self.update()
+
+    def leaveEvent(self, event):
+        if self.hovered is not None:
+            self.hovered = None
+            self.update()
+
+    def mouseReleaseEvent(self, event):
+        if not self.on_click or event.button() != Qt.LeftButton:
+            return
+
+        index = self.index_at(event.position())
+
+        if index is not None:
+            self.on_click(index)
+
+    def _hover_mark(self, painter, rect: QRectF):
+        """A soft pencil highlight behind the hovered bar or month."""
+
+        painter.save()
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(235, 200, 70, 70))
+        painter.drawRoundedRect(rect, 6, 6)
+        painter.restore()
 
 
 # ------------------------------------------------------------
@@ -64,11 +114,15 @@ class HBarChart(_Chart):
 
     ROW_HEIGHT = 34
 
-    def __init__(self, rows, seed: str = "bars", label_width: int = 150):
-        super().__init__(seed)
+    def __init__(self, rows, seed: str = "bars", label_width: int = 150, on_click=None, click_hint: str = ""):
+        super().__init__(seed, on_click, click_hint)
         self.rows = rows
         self.label_width = label_width
         self.setFixedHeight(max(40, len(rows) * self.ROW_HEIGHT + 12))
+
+    def index_at(self, point):
+        index = int((point.y() - 6) // self.ROW_HEIGHT)
+        return index if 0 <= index < len(self.rows) and point.y() >= 6 else None
 
     def paintEvent(self, event):
         painter, rng = self._begin()
@@ -90,6 +144,9 @@ class HBarChart(_Chart):
             color = item.get("color") or theme.category_ink(index)
             limit = item.get("limit")
             over = bool(limit) and item["value"] > limit
+
+            if index == self.hovered:
+                self._hover_mark(painter, QRectF(2, top - 3, self.width() - 4, self.ROW_HEIGHT - 4))
 
             painter.setFont(theme.hand_font(12))
             painter.setPen(theme.INK)
@@ -127,11 +184,24 @@ class ColumnChart(_Chart):
     series: list of (name, values, colour).
     """
 
-    def __init__(self, labels, series, seed: str = "columns", height: int = 260):
-        super().__init__(seed)
+    def __init__(self, labels, series, seed: str = "columns", height: int = 260, on_click=None, click_hint: str = ""):
+        super().__init__(seed, on_click, click_hint)
         self.labels = labels
         self.series = series
         self.setFixedHeight(height)
+
+    LEGEND_HEIGHT = 26
+
+    def _plot(self):
+        return QRectF(58, self.LEGEND_HEIGHT + 8, self.width() - 70, self.height() - self.LEGEND_HEIGHT - 40)
+
+    def index_at(self, point):
+        plot = self._plot()
+
+        if not self.labels or not (plot.left() <= point.x() < plot.right()) or point.y() < plot.top():
+            return None
+
+        return min(len(self.labels) - 1, int((point.x() - plot.left()) / (plot.width() / len(self.labels))))
 
     def paintEvent(self, event):
         painter, rng = self._begin()
@@ -140,8 +210,11 @@ class ColumnChart(_Chart):
             painter.end()
             return
 
-        legend_height = 26
-        plot = QRectF(58, legend_height + 8, self.width() - 70, self.height() - legend_height - 40)
+        plot = self._plot()
+
+        if self.hovered is not None:
+            width = plot.width() / len(self.labels)
+            self._hover_mark(painter, QRectF(plot.left() + self.hovered * width + 2, plot.top(), width - 4, plot.height() + 28))
 
         largest = max((max(values) for _, values, _ in self.series if values), default=0)
         scale_max = _nice_max(largest)
